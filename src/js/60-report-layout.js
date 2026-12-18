@@ -106,7 +106,7 @@ AR.report = (() => {
   /* ---------- 圖片 ---------- */
   /** 照片轉成 workbook 圖片（同一張照片同一個裁切只放一次檔案，可在多個工作表重複使用） */
   async function photoPic(ctx, ph, rect, maxSide) {
-    const key = `${ph.id}|${rect ? [rect.x, rect.y, rect.w, rect.h].map((v) => v.toFixed(4)).join(',') : 'full'}|${maxSide}`;
+    const key = `${ph.id}|${rect ? [rect.x, rect.y, rect.w, rect.h, rect.rot || 0].map((v) => v.toFixed(4)).join(',') : 'full'}|${maxSide}`;
     if (ctx.cache.has(key)) return ctx.cache.get(key);
     const pic = await AR.img.withImage(ph.blobId, (im) => AR.img.render(im, rect, maxSide, 0.85));
     const out = { id: ctx.wb.addImage({ base64: pic.base64, extension: 'jpeg' }), w: pic.w, h: pic.h };

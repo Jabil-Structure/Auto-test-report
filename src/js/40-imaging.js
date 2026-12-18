@@ -48,10 +48,32 @@ AR.img = (() => {
 
   const toJpeg = (c, quality) => ({ base64: c.toDataURL('image/jpeg', quality).split(',')[1], w: c.width, h: c.height });
 
+  /** 把照片上的框 r（比例座標；r.rot＝框在照片像素座標裡的旋轉角度，度）畫成轉正的特寫，放進畫布的 (dx, dy, dw, dh)。
+   *  框超出照片的部分不畫（保留底色）。 */
+  function drawCrop(g, im, r, dx, dy, dw, dh) {
+    const W = im.naturalWidth, H = im.naturalHeight;
+    const sw = r.w * W, sh = r.h * H;
+    if (!r.rot) {
+      const x0 = Math.max(0, r.x * W), y0 = Math.max(0, r.y * H);
+      const x1 = Math.min(W, (r.x + r.w) * W), y1 = Math.min(H, (r.y + r.h) * H);
+      if (x1 <= x0 || y1 <= y0) return;
+      const kx = dw / sw, ky = dh / sh;
+      g.drawImage(im.src, x0, y0, x1 - x0, y1 - y0, dx + (x0 - r.x * W) * kx, dy + (y0 - r.y * H) * ky, (x1 - x0) * kx, (y1 - y0) * ky);
+      return;
+    }
+    g.save();
+    g.beginPath(); g.rect(dx, dy, dw, dh); g.clip();
+    g.translate(dx + dw / 2, dy + dh / 2);
+    g.scale(dw / sw, dh / sh);
+    g.rotate(-r.rot * Math.PI / 180);
+    g.translate(-(r.x + r.w / 2) * W, -(r.y + r.h / 2) * H);
+    g.drawImage(im.src, 0, 0);
+    g.restore();
+  }
+
   /** 裁切並縮到最長邊 maxSide，回傳 {base64, w, h}（JPEG，不含 data: 前綴） */
   function render(im, rect, maxSide = 1600, quality = 0.85) {
     const r = rect || { x: 0, y: 0, w: 1, h: 1 };
-    const sx = r.x * im.naturalWidth, sy = r.y * im.naturalHeight;
     const sw = r.w * im.naturalWidth, sh = r.h * im.naturalHeight;
     const scale = Math.min(1, maxSide / Math.max(sw, sh));
     const c = canvas();
@@ -59,8 +81,8 @@ AR.img = (() => {
     c.height = Math.max(1, Math.round(sh * scale));
     const g = c.getContext('2d');
     g.fillStyle = '#fff';
-    g.fillRect(0, 0, c.width, c.height);   // 透明背景（PNG 響應圖）轉 JPEG 時用白底
-    g.drawImage(im.src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    g.fillRect(0, 0, c.width, c.height);   // 透明背景（PNG 響應圖）與框超出照片的部分用白底
+    drawCrop(g, im, r, 0, 0, c.width, c.height);
     const out = toJpeg(c, quality);
     releaseCanvas(c);
     return out;
@@ -89,14 +111,14 @@ AR.img = (() => {
       const s = Math.min((closeW - 10) / sw, (slotH * 0.9 - 10) / sh);
       const dw = sw * s, dh = sh * s;
       const dx = W + gap + (closeW - dw) / 2, dy = i * slotH + (slotH - dh) / 2;
-      g.drawImage(im.src, r.x * im.naturalWidth, r.y * im.naturalHeight, sw, sh, dx, dy, dw, dh);
+      drawCrop(g, im, r, dx, dy, dw, dh);
       g.strokeStyle = '#ff0000';
       g.lineWidth = Math.max(2, lw / 2);
       g.strokeRect(dx, dy, dw, dh);
-      // 紅色橢圓（比框大一點，避免壓到加速規）
+      // 紅色橢圓（比框大一點，避免壓到加速規；框有旋轉時橢圓跟著轉）
       const cx = bx + bw / 2, cy = by + bh / 2, rx = Math.max(bw * 0.62, lw * 3), ry = Math.max(bh * 0.62, lw * 3);
       g.lineWidth = lw;
-      g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.ellipse(cx, cy, rx, ry, (r.rot || 0) * Math.PI / 180, 0, Math.PI * 2); g.stroke();
       // 箭頭：從橢圓右緣到特寫左緣
       const x1 = cx + rx, y1 = cy, x2 = dx - lw, y2 = dy + dh / 2;
       g.lineWidth = Math.max(2, Math.round(lw * 0.7));
@@ -121,9 +143,20 @@ AR.img = (() => {
     r.readAsDataURL(blob);
   });
 
-  /** 用 CSS 背景顯示裁切縮圖（不需重新運算圖片） */
+  /** 裁切縮圖（不需重新運算圖片）：外框固定大小、裡面放整張照片並用 CSS transform 平移、縮放、旋轉 */
   function cropThumb(url, rect, photo, { width = 120, cls = '' } = {}) {
     const r = rect || { x: 0, y: 0, w: 1, h: 1 };
+    if (photo.w && photo.h) {
+      const H = Math.max(1, Math.round(width / ((r.w * photo.w) / (r.h * photo.h) || 1)));
+      const k = width / (r.w * photo.w);
+      const cx = (r.x + r.w / 2) * photo.w * k, cy = (r.y + r.h / 2) * photo.h * k;
+      return AR.h('div', { class: 'cropthumb ' + cls, style: { width: width + 'px', height: H + 'px' } },
+        AR.h('img', { src: url, draggable: 'false', alt: '', style: {
+          width: photo.w * k + 'px', height: photo.h * k + 'px',
+          transform: `translate(${width / 2}px, ${H / 2}px) rotate(${-(r.rot || 0)}deg) translate(${-cx}px, ${-cy}px)`,
+        } }));
+    }
+    // 沒有尺寸資料（例如瀏覽器無法解碼的 HEIC）：用 CSS 背景顯示
     const aspect = (r.w * photo.w) / (r.h * photo.h) || 1;
     const bx = r.w >= 1 ? 0 : (r.x / (1 - r.w)) * 100;
     const by = r.h >= 1 ? 0 : (r.y / (1 - r.h)) * 100;

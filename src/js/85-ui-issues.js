@@ -88,18 +88,19 @@ AR.views.issues = async (p) => {
     h('h2', null, '逐分項判定'),
     h('p', { class: 'muted' }, '每個分項各自判定，會填進報告 5.1 Summary Table 與 8.1 Checklist。記錄問題時，該分項會自動標成 Defect（可改成 Fail）。'),
     p.tests.map((t) => h('div', { class: 'card' }, h('b', null, t.name),
-      h('table', { class: 'tbl' },
-        h('tr', null, ['分項', '判定', 'Pre/Post-Functional Check', 'Note（備註）', '問題'].map((x) => h('th', null, x))),
+      h('table', { class: 'tbl stack' },
+        h('tr', { class: 'thead' }, ['分項', '判定', 'Pre/Post-Functional Check', 'Note（備註）', '問題'].map((x) => h('th', null, x))),
         M.orderedSubitems(p, t).map((s) => {
           const warn = M.verdictWarning(p, s.id);
           const iss = M.issuesOf(p, s.id);
           const v = p.verdicts[s.id] || '';
+          // data-label：手機版把每列改成直排卡片時，當作每格的欄名（見 styles.css 的 .tbl.stack）
           return h('tr', null,
-            h('td', null, s.name, h('div', { class: 'muted small' }, s.en)),
-            h('td', null, AR.select(D.verdicts, v, (x) => { p.verdicts[s.id] = x; AR.save(); AR.render(); }, { class: 'v-' + (v || 'none') })),
-            h('td', null, h('input', { value: note(s.id).func ?? '', placeholder: v && v !== 'fail' ? 'normal' : '', oninput: (e) => { note(s.id).func = e.target.value; AR.save(); } })),
-            h('td', null, h('input', { value: note(s.id).note || '', oninput: (e) => { note(s.id).note = e.target.value; AR.save(); } })),
-            h('td', null, iss.map((i) => h('a', { href: '#', onclick: async (e) => { e.preventDefault(); AR.issueEditor(p, AR.clone(i), false); } }, `${M.issueTag(i)} `)),
+            h('td', { class: 'lead' }, s.name, h('div', { class: 'muted small' }, s.en)),
+            h('td', { 'data-label': '判定' }, AR.select(D.verdicts, v, (x) => { p.verdicts[s.id] = x; AR.save(); AR.render(); }, { class: 'v-' + (v || 'none') })),
+            h('td', { 'data-label': 'Functional Check' }, h('input', { value: note(s.id).func ?? '', placeholder: v && v !== 'fail' ? 'normal' : '', oninput: (e) => { note(s.id).func = e.target.value; AR.save(); } })),
+            h('td', { 'data-label': 'Note（備註）' }, h('input', { value: note(s.id).note || '', oninput: (e) => { note(s.id).note = e.target.value; AR.save(); } })),
+            h('td', { 'data-label': '問題', class: iss.length || warn ? '' : 'blank' }, iss.map((i) => h('a', { href: '#', onclick: async (e) => { e.preventDefault(); AR.issueEditor(p, AR.clone(i), false); } }, `${M.issueTag(i)} `)),
               warn ? h('span', { class: 'warn-text small' }, '⚠ ' + warn) : null));
         })))),
     h('div', { class: 'row' }, h('button', { class: 'btn small ghost', onclick: async () => {
@@ -111,11 +112,13 @@ AR.views.issues = async (p) => {
   const issueList = h('section', { class: 'panel' },
     h('h2', null, '問題清單'),
     h('p', { class: 'muted small' }, '報告的 Issue Lists 頁會列出所有問題，並為每個問題產生一頁（#01、#02…）。'),
-    p.issues.length ? h('table', { class: 'tbl' },
-      h('tr', null, ['#', '分項', '零件', 'Descriptions', 'Severity', 'Status', '照片'].map((x) => h('th', null, x))),
+    p.issues.length ? h('table', { class: 'tbl stack' },
+      h('tr', { class: 'thead' }, ['#', '分項', '零件', 'Descriptions', 'Severity', 'Status', '照片'].map((x) => h('th', null, x))),
       p.issues.map((i) => h('tr', { class: 'click', onclick: async () => AR.issueEditor(p, AR.clone(i), false) },
-        h('td', null, M.issueTag(i)), h('td', null, M.subLabel(p, i.subitemId)), h('td', null, i.part), h('td', null, i.title),
-        h('td', null, i.severity), h('td', null, i.status), h('td', null, (i.refs || []).length))))
+        h('td', { class: 'lead' }, M.issueTag(i)), h('td', { 'data-label': '分項' }, M.subLabel(p, i.subitemId)),
+        h('td', { 'data-label': '零件' }, i.part), h('td', { 'data-label': 'Descriptions' }, i.title),
+        h('td', { 'data-label': 'Severity' }, i.severity), h('td', { 'data-label': 'Status' }, i.status),
+        h('td', { 'data-label': '照片' }, (i.refs || []).length))))
       : h('p', { class: 'muted' }, '目前沒有問題紀錄。'),
     h('button', { class: 'btn primary', onclick: async () => AR.issueEditor(p, AR.newIssue(), true) }, '＋ 新增問題'));
 

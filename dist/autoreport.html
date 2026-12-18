@@ -14,7 +14,7 @@
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, "Segoe UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; }
 header { position: sticky; top: 0; z-index: 20; background: #12345a; color: #fff; }
 .bar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; }
-.brand { color: #fff; text-decoration: none; font-weight: 700; }
+.brand { color: #fff; text-decoration: none; font-weight: 700; white-space: nowrap; flex: none; }
 .pname { opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
 .local-badge { font-size: 12px; background: rgba(255,255,255,.15); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
 nav { display: flex; overflow-x: auto; gap: 2px; padding: 0 8px; }
@@ -36,14 +36,18 @@ h4 { margin: 12px 0 4px; font-size: 14px; }
 .nowrap { white-space: nowrap; }
 .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .row.wrap { flex-wrap: wrap; }
+.row > label, .row > input:not([type=checkbox]), .row > select { min-width: 0; max-width: 100%; }
 .row.end { justify-content: flex-end; margin-top: 14px; }
 .grow { flex: 1; min-width: 0; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 14px; }
 label { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; color: #3a4654; margin: 4px 0; }
-label.inline { flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+label.inline { flex-direction: row; align-items: center; gap: 6px; margin: 0; min-width: 0; max-width: 100%; }
+label.inline select { flex: 1 1 auto; min-width: 0; }
 label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 14.5px; color: var(--text); }
 label.check.dim { color: var(--muted); }
 input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid #c8cfd7; border-radius: 8px; background: #fff; color: var(--text); width: 100%; }
+/* 下拉選單的寬度預設跟著最長的選項，選項很長時會把手機版面撐寬；限制在容器內，過長的文字以 … 截斷 */
+select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 input[type=checkbox] { width: 20px; height: 20px; flex: none; }
 input[type=range] { width: 140px; padding: 0; }
 .row input:not([type=checkbox]), .row select { width: auto; }
@@ -85,18 +89,24 @@ textarea { resize: vertical; }
 .thumb.ref { opacity: .45; border-style: dashed; }
 .refwrap span { position: absolute; left: 4px; bottom: 4px; font-size: 11px; background: rgba(0,0,0,.55); color: #fff; padding: 0 5px; border-radius: 4px; }
 img.big { width: 100%; max-height: 70vh; object-fit: contain; background: #111; border-radius: 6px; }
-.cropthumb { background-repeat: no-repeat; border-radius: 6px; border: 1px solid var(--line); background-color: #eee; }
+.cropthumb { background-repeat: no-repeat; border-radius: 6px; border: 1px solid var(--line); background-color: #eee; position: relative; overflow: hidden; flex: none; }
+.cropthumb img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; }
 .pv { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; padding: 4px; border-radius: 8px; border: 2px solid transparent; max-width: 150px; }
 .pv.sel { border-color: var(--primary); background: #eef4ff; }
 .stage { max-width: 900px; position: relative; user-select: none; touch-action: none; margin: 10px 0; line-height: 0; }
 .stage img { width: 100%; display: block; border-radius: 6px; -webkit-user-drag: none; }
-.stage img.ghost { position: absolute; inset: 0; pointer-events: none; }
+.stage-clip { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; background: #e5e7eb; }
+.stage img.layer { position: absolute; max-width: none; border-radius: 0; transform-origin: 50% 50%; pointer-events: none; }
+.stage.aligning { cursor: move; outline: 3px dashed #f59e0b; }
+.stage.aligning .rbox { pointer-events: none; opacity: .35; }
+.align-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 8px 0; }
+.align-panel input[type=range] { flex: 1 1 120px; min-width: 100px; width: auto; }
 .stage.drawing { cursor: crosshair; outline: 3px dashed var(--primary); }
 .rbox { position: absolute; border: 2px solid #00b7ff; background: rgba(0,183,255,.08); cursor: move; line-height: 1.3; }
 .rbox.accel { border-color: #ff2020; background: rgba(255,0,0,.08); }
 .rbox.sel { border-width: 3px; box-shadow: 0 0 0 2px rgba(255,255,255,.8); }
 .rbox.over { border-style: dashed; }
-.rlabel { position: absolute; left: 0; top: -20px; font-size: 12px; background: rgba(0,0,0,.65); color: #fff; padding: 0 5px; border-radius: 4px; white-space: nowrap; }
+.rlabel { position: absolute; left: 0; top: -20px; font-size: 12px; background: rgba(0,0,0,.65); color: #fff; padding: 0 5px; border-radius: 4px; white-space: nowrap; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
 .handle { position: absolute; right: -11px; bottom: -11px; width: 22px; height: 22px; background: #fff; border: 3px solid #00b7ff; border-radius: 50%; cursor: nwse-resize; }
 .hscroll { display: flex; gap: 12px; overflow-x: auto; padding: 4px 16px 16px; max-width: 100vw; }
 .hcol { display: flex; flex-direction: column; gap: 6px; flex: none; }
@@ -104,7 +114,7 @@ img.big { width: 100%; max-height: 70vh; object-fit: contain; background: #111; 
 .tbl { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .tbl td, .tbl th { border-bottom: 1px solid #edf0f3; padding: 6px; text-align: left; vertical-align: top; font-size: 14px; }
 .tbl tr.click:hover { background: #f5f8fc; }
-.tbl select { width: auto; }
+.tbl select { width: auto; max-width: 100%; }
 select.v-fail { background: #fde2e2; }
 select.v-defect { background: #fff4c2; }
 select.v-pass { background: #e1f2e3; }
@@ -128,8 +138,24 @@ details summary { cursor: pointer; color: var(--primary); margin-top: 8px; }
 @media (max-width: 640px) {
   .page { padding: 12px; }
   .sticky { top: 78px; }
-  .btn { padding: 10px 14px; }
+  .btn { padding: 10px 14px; white-space: normal; max-width: 100%; }
   .thumb { width: 80px; height: 60px; }
+  /* iPhone Safari 在字級小於 16px 的輸入框按下去時會自動放大頁面，而且不會縮回 */
+  input:not([type=checkbox]):not([type=range]), select, textarea { font-size: 16px; }
+  /* 表格改成每列一張直排卡片：每格左邊顯示欄名（td 的 data-label），右邊是內容 */
+  .tbl.stack, .tbl.stack tbody, .tbl.stack tr, .tbl.stack td { display: block; width: 100%; }
+  .tbl.stack tr.thead { display: none; }
+  .tbl.stack tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .tbl.stack td { border: 0; padding: 3px 0; }
+  .tbl.stack td.lead { font-weight: 600; }
+  .tbl.stack td[data-label] { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); gap: 8px; align-items: center; }
+  .tbl.stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 12.5px; }
+  .tbl.stack td.blank { display: none; }
+  .tbl.stack select, .tbl.stack input { width: 100%; min-width: 0; }
+  /* 裁切框名稱：不超過框寬（至少 6 個字寬），框在右半邊時改成往左長，避免超出照片 */
+  .rlabel { max-width: max(100%, 6em); }
+  .align-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .rlabel.right { left: auto; right: 0; }
 }
 
 </style>
@@ -594,7 +620,13 @@ AR.save = (() => {
  *   photos: [{ id, nodeId, itemId, blobId, w, h, takenAt, by, note }],
  *            // 架設照（報告 6.1）：nodeId=null, itemId='setup', subitemId
  *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accel, baseNodeId }],  // 母圖裁切框（比例座標 0~1）
- *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框
+ *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框（基準照片座標）
+ *   alignRefs: { [angleId]: photoId },                      // 每個角度的對齊基準照片（第一次對齊時固定下來）
+ *   alignments: { [photoId]: { tx, ty, s, rot } },          // 照片對齊到基準照片的位置（見 alignedRect）
+ *            // 座標系：以基準照片寬度為 1、左上角為原點（高度 = 基準照片 h/w）。
+ *            // 照片寬度縮放成 s，中心放在 (0.5+tx, 高/2+ty)，再以中心順時針轉 rot 度。
+ *            // 框（regions[].rect 與 regionOverrides）一律記在基準照片的比例座標上；
+ *            // 沒有對齊資料的照片，比例座標直接套用（與舊版相同）。
  *   assignments: { [groupId]: { before, after, include: { [key]: bool } } },
  *   verdicts: { [subitemId]: ''|'pass'|'defect'|'fail'|'skip' },
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
@@ -622,7 +654,7 @@ AR.model = (() => {
         ...D.parts.map((n) => ({ id: AR.uid('c_'), name: n, kind: 'part', enabled: true })),
         { id: 'unsorted', name: '未分類（整批上傳）', kind: 'unsorted', enabled: true },
       ],
-      photos: [], regions: [], regionOverrides: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
+      photos: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
       checkItems: D.checkItems, config: { table: '', torque: '' },
     };
   }
@@ -742,6 +774,8 @@ AR.model = (() => {
     }
     for (const r of p.responses || []) if (r.accelId === undefined) r.accelId = '';
     p.subNotes = p.subNotes || {};
+    p.alignRefs = p.alignRefs || {};
+    p.alignments = p.alignments || {};
     if (p.checkItems === undefined) p.checkItems = D.checkItems;
     p.config = p.config || { table: '', torque: '' };
     p.schema = SCHEMA;
@@ -786,9 +820,55 @@ AR.model = (() => {
   const primaryPhoto = (p, nodeId, angleId) => photosOf(p, nodeId, angleId)[0] || null;
   const setupPhotos = (p, subId) => p.photos.filter((ph) => ph.itemId === 'setup' && ph.subitemId === subId);
 
-  /** 某張照片上某個框的位置：有微調用微調，沒有就用母框 */
-  const regionRect = (p, region, photoId) =>
+  /* ---------- 對齊（同角度照片對齊到基準照片） ---------- */
+
+  /** 這個角度的基準照片：已固定的優先，否則用最早節點的第一張。沒有尺寸（例如 HEIC）的照片不能當基準。 */
+  function alignRef(p, angleId) {
+    const pinned = p.alignRefs && p.photos.find((ph) => ph.id === p.alignRefs[angleId]);
+    if (pinned) return pinned;
+    for (const n of sortedNodes(p)) { const ph = primaryPhoto(p, n.id, angleId); if (ph) return ph.w && ph.h ? ph : null; }
+    return null;
+  }
+  /** 照片的對齊資料；基準照片本身、或沒有基準時回傳 null */
+  function alignmentOf(p, ph) {
+    const al = ph && p.alignments && p.alignments[ph.id];
+    if (!al || !ph.w || !ph.h) return null;
+    const ref = alignRef(p, ph.itemId);
+    return ref && ref.id !== ph.id ? al : null;
+  }
+  /** 基準照片比例座標上的框 → 這張照片上的框 { x, y, w, h, rot }。
+   *  x/y/w/h 是框還沒旋轉時、以框中心為準的比例座標；rot 是框在照片像素座標裡的旋轉角度（度，順時針）。 */
+  function alignedRect(p, ph, rect) {
+    const al = alignmentOf(p, ph);
+    if (!al) return rect;
+    const ref = alignRef(p, ph.itemId);
+    const ar = ref.h / ref.w, ap = ph.h / ph.w, t = (al.rot || 0) * Math.PI / 180;
+    const du = rect.x + rect.w / 2 - (0.5 + al.tx), dv = (rect.y + rect.h / 2) * ar - (ar / 2 + al.ty);
+    const lx = (du * Math.cos(t) + dv * Math.sin(t)) / al.s;
+    const ly = (-du * Math.sin(t) + dv * Math.cos(t)) / al.s;
+    const w = rect.w / al.s, hgt = (rect.h * ar) / (al.s * ap);
+    const cx = lx + 0.5, cy = ly / ap + 0.5;
+    return { x: cx - w / 2, y: cy - hgt / 2, w, h: hgt, rot: -(al.rot || 0) };
+  }
+  /** 照片被刪除、或改歸到別的角度／節點時呼叫：清掉它的對齊；它若是基準照片，該角度所有對齊一起清掉 */
+  function forgetAlignment(p, ph, angleId = ph.itemId) {
+    if (!p.alignments) return;
+    delete p.alignments[ph.id];
+    if (p.alignRefs && p.alignRefs[angleId] === ph.id) {
+      delete p.alignRefs[angleId];
+      p.photos.filter((x) => x.itemId === angleId).forEach((x) => delete p.alignments[x.id]);
+    }
+  }
+
+  /** 某個框在基準照片座標上的位置：這張照片有微調用微調，沒有就用母框（③ 框選裁切畫面用這個） */
+  const regionRefRect = (p, region, photoId) =>
     (p.regionOverrides[photoId] && p.regionOverrides[photoId][region.id]) || region.rect;
+  /** 某張照片上某個框的實際位置（已套用對齊；裁切、縮圖、報告都用這個） */
+  const regionRect = (p, region, photoId) => {
+    const r = regionRefRect(p, region, photoId);
+    const ph = p.alignments && p.alignments[photoId] && p.photos.find((x) => x.id === photoId);
+    return ph ? alignedRect(p, ph, r) : r;
+  };
   const isOverridden = (p, region, photoId) => !!(p.regionOverrides[photoId] && p.regionOverrides[photoId][region.id]);
 
   /** 報告大項建議的測試前／後節點 */
@@ -896,6 +976,15 @@ AR.model = (() => {
     unionBy(local.issues, incoming.issues);
     unionBy(local.responses, incoming.responses);
     for (const [ph, ov] of Object.entries(incoming.regionOverrides || {})) local.regionOverrides[ph] = { ...ov, ...(local.regionOverrides[ph] || {}) };
+    // 對齊：同一個角度的基準照片相同（或本機還沒有基準）才收對方的對齊資料，本機已有的不覆蓋
+    for (const [angleId, refId] of Object.entries(incoming.alignRefs || {})) {
+      if (local.alignRefs[angleId] && local.alignRefs[angleId] !== refId) continue;
+      local.alignRefs[angleId] = refId;
+      for (const ph of local.photos.filter((x) => x.itemId === angleId)) {
+        const al = incoming.alignments[ph.id];
+        if (al && !local.alignments[ph.id]) local.alignments[ph.id] = al;
+      }
+    }
     for (const [s, v] of Object.entries(incoming.verdicts || {})) if (!local.verdicts[s]) local.verdicts[s] = v;
     for (const [s, v] of Object.entries(incoming.subNotes || {})) if (!local.subNotes[s]) local.subNotes[s] = v;
     for (const [k, v] of Object.entries(incoming.info || {})) if (!local.info[k]) local.info[k] = v;
@@ -906,7 +995,8 @@ AR.model = (() => {
   return {
     SCHEMA, newProject, makeTest, addTest, removeTest, regroupByAxis, migrate, allSubitems, subitem, testOf, subLabel,
     orderedSubitems, nodePos, sortedNodes, nodeIndex, nodeLabel, nodeLabelEn, items, enabledItems, itemName, itemNameEn,
-    photosOf, primaryPhoto, setupPhotos, regionRect, isOverridden, suggestAssignment, assignment, assignmentWarnings,
+    photosOf, primaryPhoto, setupPhotos, regionRect, regionRefRect, isOverridden, alignRef, alignmentOf, alignedRect, forgetAlignment,
+    suggestAssignment, assignment, assignmentWarnings,
     issuesOf, verdictWarning, verdictEn, testStatus, testProgress, renumberIssues, issueTag, parseTable, parseCheckItems,
     history, merge,
   };
@@ -964,10 +1054,32 @@ AR.img = (() => {
 
   const toJpeg = (c, quality) => ({ base64: c.toDataURL('image/jpeg', quality).split(',')[1], w: c.width, h: c.height });
 
+  /** 把照片上的框 r（比例座標；r.rot＝框在照片像素座標裡的旋轉角度，度）畫成轉正的特寫，放進畫布的 (dx, dy, dw, dh)。
+   *  框超出照片的部分不畫（保留底色）。 */
+  function drawCrop(g, im, r, dx, dy, dw, dh) {
+    const W = im.naturalWidth, H = im.naturalHeight;
+    const sw = r.w * W, sh = r.h * H;
+    if (!r.rot) {
+      const x0 = Math.max(0, r.x * W), y0 = Math.max(0, r.y * H);
+      const x1 = Math.min(W, (r.x + r.w) * W), y1 = Math.min(H, (r.y + r.h) * H);
+      if (x1 <= x0 || y1 <= y0) return;
+      const kx = dw / sw, ky = dh / sh;
+      g.drawImage(im.src, x0, y0, x1 - x0, y1 - y0, dx + (x0 - r.x * W) * kx, dy + (y0 - r.y * H) * ky, (x1 - x0) * kx, (y1 - y0) * ky);
+      return;
+    }
+    g.save();
+    g.beginPath(); g.rect(dx, dy, dw, dh); g.clip();
+    g.translate(dx + dw / 2, dy + dh / 2);
+    g.scale(dw / sw, dh / sh);
+    g.rotate(-r.rot * Math.PI / 180);
+    g.translate(-(r.x + r.w / 2) * W, -(r.y + r.h / 2) * H);
+    g.drawImage(im.src, 0, 0);
+    g.restore();
+  }
+
   /** 裁切並縮到最長邊 maxSide，回傳 {base64, w, h}（JPEG，不含 data: 前綴） */
   function render(im, rect, maxSide = 1600, quality = 0.85) {
     const r = rect || { x: 0, y: 0, w: 1, h: 1 };
-    const sx = r.x * im.naturalWidth, sy = r.y * im.naturalHeight;
     const sw = r.w * im.naturalWidth, sh = r.h * im.naturalHeight;
     const scale = Math.min(1, maxSide / Math.max(sw, sh));
     const c = canvas();
@@ -975,8 +1087,8 @@ AR.img = (() => {
     c.height = Math.max(1, Math.round(sh * scale));
     const g = c.getContext('2d');
     g.fillStyle = '#fff';
-    g.fillRect(0, 0, c.width, c.height);   // 透明背景（PNG 響應圖）轉 JPEG 時用白底
-    g.drawImage(im.src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    g.fillRect(0, 0, c.width, c.height);   // 透明背景（PNG 響應圖）與框超出照片的部分用白底
+    drawCrop(g, im, r, 0, 0, c.width, c.height);
     const out = toJpeg(c, quality);
     releaseCanvas(c);
     return out;
@@ -1005,14 +1117,14 @@ AR.img = (() => {
       const s = Math.min((closeW - 10) / sw, (slotH * 0.9 - 10) / sh);
       const dw = sw * s, dh = sh * s;
       const dx = W + gap + (closeW - dw) / 2, dy = i * slotH + (slotH - dh) / 2;
-      g.drawImage(im.src, r.x * im.naturalWidth, r.y * im.naturalHeight, sw, sh, dx, dy, dw, dh);
+      drawCrop(g, im, r, dx, dy, dw, dh);
       g.strokeStyle = '#ff0000';
       g.lineWidth = Math.max(2, lw / 2);
       g.strokeRect(dx, dy, dw, dh);
-      // 紅色橢圓（比框大一點，避免壓到加速規）
+      // 紅色橢圓（比框大一點，避免壓到加速規；框有旋轉時橢圓跟著轉）
       const cx = bx + bw / 2, cy = by + bh / 2, rx = Math.max(bw * 0.62, lw * 3), ry = Math.max(bh * 0.62, lw * 3);
       g.lineWidth = lw;
-      g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.ellipse(cx, cy, rx, ry, (r.rot || 0) * Math.PI / 180, 0, Math.PI * 2); g.stroke();
       // 箭頭：從橢圓右緣到特寫左緣
       const x1 = cx + rx, y1 = cy, x2 = dx - lw, y2 = dy + dh / 2;
       g.lineWidth = Math.max(2, Math.round(lw * 0.7));
@@ -1037,9 +1149,20 @@ AR.img = (() => {
     r.readAsDataURL(blob);
   });
 
-  /** 用 CSS 背景顯示裁切縮圖（不需重新運算圖片） */
+  /** 裁切縮圖（不需重新運算圖片）：外框固定大小、裡面放整張照片並用 CSS transform 平移、縮放、旋轉 */
   function cropThumb(url, rect, photo, { width = 120, cls = '' } = {}) {
     const r = rect || { x: 0, y: 0, w: 1, h: 1 };
+    if (photo.w && photo.h) {
+      const H = Math.max(1, Math.round(width / ((r.w * photo.w) / (r.h * photo.h) || 1)));
+      const k = width / (r.w * photo.w);
+      const cx = (r.x + r.w / 2) * photo.w * k, cy = (r.y + r.h / 2) * photo.h * k;
+      return AR.h('div', { class: 'cropthumb ' + cls, style: { width: width + 'px', height: H + 'px' } },
+        AR.h('img', { src: url, draggable: 'false', alt: '', style: {
+          width: photo.w * k + 'px', height: photo.h * k + 'px',
+          transform: `translate(${width / 2}px, ${H / 2}px) rotate(${-(r.rot || 0)}deg) translate(${-cx}px, ${-cy}px)`,
+        } }));
+    }
+    // 沒有尺寸資料（例如瀏覽器無法解碼的 HEIC）：用 CSS 背景顯示
     const aspect = (r.w * photo.w) / (r.h * photo.h) || 1;
     const bx = r.w >= 1 ? 0 : (r.x / (1 - r.w)) * 100;
     const by = r.h >= 1 ? 0 : (r.y / (1 - r.h)) * 100;
@@ -1212,7 +1335,7 @@ AR.report = (() => {
   /* ---------- 圖片 ---------- */
   /** 照片轉成 workbook 圖片（同一張照片同一個裁切只放一次檔案，可在多個工作表重複使用） */
   async function photoPic(ctx, ph, rect, maxSide) {
-    const key = `${ph.id}|${rect ? [rect.x, rect.y, rect.w, rect.h].map((v) => v.toFixed(4)).join(',') : 'full'}|${maxSide}`;
+    const key = `${ph.id}|${rect ? [rect.x, rect.y, rect.w, rect.h, rect.rot || 0].map((v) => v.toFixed(4)).join(',') : 'full'}|${maxSide}`;
     if (ctx.cache.has(key)) return ctx.cache.get(key);
     const pic = await AR.img.withImage(ph.blobId, (im) => AR.img.render(im, rect, maxSide, 0.85));
     const out = { id: ctx.wb.addImage({ base64: pic.base64, extension: 'jpeg' }), w: pic.w, h: pic.h };
@@ -2307,8 +2430,8 @@ AR.photoViewer = async (p, ph, onChange) => {
   const where = isSetup
     ? h('label', null, '所屬分項（報告 6.1 Testing Setup）', AR.select(p.timeline.map((sid) => ({ value: sid, label: M.subLabel(p, sid) })), ph.subitemId, (v) => { ph.subitemId = v; done(); }))
     : h('div', { class: 'grid2' },
-      h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { ph.itemId = v; done(); })),
-      h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { ph.nodeId = v; done(); })));
+      h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { M.forgetAlignment(p, ph); ph.itemId = v; done(); })),
+      h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { M.forgetAlignment(p, ph); ph.nodeId = v; done(); })));
   const title = isSetup ? `架設照｜${M.subLabel(p, ph.subitemId)}` : `${M.itemName(p, ph.itemId)}｜${M.nodeLabel(p, ph.nodeId)}`;
   const m = AR.modal(title, h('div', null,
     h('img', { class: 'big', src: url }),
@@ -2318,6 +2441,7 @@ AR.photoViewer = async (p, ph, onChange) => {
     h('div', { class: 'muted small' }, `拍攝/加入時間：${AR.fmtTime(ph.takenAt)}　${ph.w}×${ph.h}`),
     h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => {
       if (!await AR.confirm('刪除這張照片？')) return;
+      M.forgetAlignment(p, ph);
       p.photos = p.photos.filter((x) => x !== ph);
       delete p.regionOverrides[ph.id];
       p.issues.forEach((i) => (i.refs = (i.refs || []).filter((r) => r.photoId !== ph.id)));
@@ -2367,6 +2491,7 @@ AR.views.timeline = async (p) => {
       n.after && h('button', { class: 'btn ghost small danger', onclick: async (e) => {
         e.stopPropagation();
         if (photos.length && !await AR.confirm(`這個節點有 ${photos.length} 張照片，刪除節點會一併刪除照片。確定？`)) return;
+        p.photos.filter((x) => x.nodeId === n.id).forEach((x) => M.forgetAlignment(p, x));
         p.photos = p.photos.filter((x) => x.nodeId !== n.id);
         p.nodes = p.nodes.filter((x) => x !== n);
         Object.values(p.assignments).forEach((a) => { if (a.before === n.id) delete a.before; if (a.after === n.id) delete a.after; });
@@ -2460,7 +2585,9 @@ AR.views.node = async (p, nodeId) => {
 
 
 /* ===== 83-ui-crop.js ===== */
-/* 83-ui-crop.js — 母圖框選裁切：一張母圖畫多個框，其他節點同角度照片自動套用同一組框，可個別微調。 */
+/* 83-ui-crop.js — 母圖框選裁切：一張母圖畫多個框，其他節點同角度照片自動套用同一組框，可個別微調。
+ * 對齊：每個角度有一張基準照片（預設最早節點的照片），畫面與框都以基準照片為座標。
+ * 其他照片可以平移、縮放、旋轉，對齊到半透明疊在上面的基準照片；對齊後框自動換算到那張照片（見 30-model 的 alignedRect）。 */
 'use strict';
 
 AR.views.crop = async (p) => {
@@ -2477,12 +2604,24 @@ AR.views.crop = async (p) => {
   if (!nodeList.some((n) => n.id === S.nodeId)) S.nodeId = nodeList[0] && nodeList[0].id;
   const rerender = () => { AR.save(); AR.render(); };
 
+  const ref = S.angleId ? M.alignRef(p, S.angleId) : null;
+  const alignedCount = () => p.photos.filter((x) => x.itemId === S.angleId && p.alignments[x.id]).length;
+  const refPick = ref && h('label', null, '對齊基準照片（框畫在這張上）',
+    AR.select(nodeList.filter((n) => { const x = M.primaryPhoto(p, n.id, S.angleId); return x.w && x.h; }).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ref.nodeId, async (v) => {
+      const n = alignedCount();
+      if (n && !await AR.confirm(`換基準照片會清除這個角度 ${n} 張照片的對齊，要重新對齊。確定？`)) return AR.render();
+      p.photos.filter((x) => x.itemId === S.angleId).forEach((x) => delete p.alignments[x.id]);
+      p.alignRefs[S.angleId] = M.primaryPhoto(p, v, S.angleId).id;
+      S.align = false; rerender();
+    }));
+
   const head = h('section', { class: 'panel' },
     h('h2', null, '母圖框選裁切'),
-    h('p', { class: 'muted' }, '在一張母圖上畫多個框，每個框就是一個零件的特寫；勾選「加速規」的框會在報告中以紅框加箭頭標示。框會自動套用到其他節點同角度的照片，位置跑掉時直接拖曳微調（只改那一張）。原始照片不會被修改。'),
+    h('p', { class: 'muted' }, '在基準照片上畫框，每個框就是一個零件的特寫；勾選「加速規」的框會在報告中以紅框加箭頭標示。其他節點同角度的照片先按「對齊到基準照片」，把照片拖到和半透明的基準照片重疊，框就會自動對上；個別零件位置不同時，再直接拖曳那個框微調（只改那一張）。原始照片不會被修改。'),
     h('div', { class: 'grid2' },
-      h('label', null, '角度（母圖）', AR.select(angles.map((a) => ({ value: a.id, label: `${a.name}（${p.regions.filter((r) => r.angleId === a.id).length} 框）` })), S.angleId, (v) => { S.angleId = v; S.sel = null; rerender(); })),
-      h('label', null, '拍照節點', AR.select(nodeList.map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), S.nodeId, (v) => { S.nodeId = v; rerender(); }))));
+      h('label', null, '角度（母圖）', AR.select(angles.map((a) => ({ value: a.id, label: `${a.name}（${p.regions.filter((r) => r.angleId === a.id).length} 框）` })), S.angleId, (v) => { S.angleId = v; S.sel = null; S.align = false; rerender(); })),
+      h('label', null, '拍照節點', AR.select(nodeList.map((n) => ({ value: n.id, label: M.nodeLabel(p, n) + (ref && ref.nodeId === n.id ? '（基準）' : '') })), S.nodeId, (v) => { S.nodeId = v; S.align = false; rerender(); })),
+      refPick));
 
   if (!S.nodeId) return h('div', { class: 'page' }, head, h('p', { class: 'muted' }, '這個角度還沒有照片。'));
 
@@ -2490,34 +2629,97 @@ AR.views.crop = async (p) => {
   const url = await AR.blobUrl(ph.blobId);
   const regions = p.regions.filter((r) => r.angleId === S.angleId);
   const editsBase = (r) => r.baseNodeId === S.nodeId;
-  const getRect = (r) => M.regionRect(p, r, ph.id);
+  const getRect = (r) => M.regionRefRect(p, r, ph.id);     // 畫面上的框：基準照片座標
   const setRect = (r, rect) => {
     if (editsBase(r)) r.rect = rect;
     else (p.regionOverrides[ph.id] = p.regionOverrides[ph.id] || {})[r.id] = rect;
   };
+  const isRef = !!ref && ref.id === ph.id;
+  const canAlign = !!ref && !isRef && !!(ph.w && ph.h);
+  if (!canAlign) S.align = false;
+  const frame = ref || ph;
+  const ar = frame.w && frame.h ? frame.h / frame.w : 0.75;   // 畫面高寬比＝基準照片
+
+  /** 照片在畫面（基準照片座標）上的位置與旋轉 */
+  const layerStyle = (photo) => {
+    const al = M.alignmentOf(p, photo);
+    if (!al) return { left: '0', top: '0', width: '100%', height: '100%', transform: 'none' };
+    const ap = photo.h / photo.w;
+    return {
+      left: (0.5 + al.tx - al.s / 2) * 100 + '%', top: ((ar / 2 + al.ty - (al.s * ap) / 2) / ar) * 100 + '%',
+      width: al.s * 100 + '%', height: ((al.s * ap) / ar) * 100 + '%', transform: `rotate(${al.rot || 0}deg)`,
+    };
+  };
 
   // ---- 編輯區 ----
-  const stage = h('div', { class: 'stage' + (S.draw ? ' drawing' : '') });
-  const img = h('img', { src: url, draggable: 'false' });
-  stage.appendChild(img);
-  if (S.ghost && S.ghost !== S.nodeId) {
-    const gph = M.primaryPhoto(p, S.ghost, S.angleId);
-    if (gph) stage.appendChild(h('img', { class: 'ghost', src: await AR.blobUrl(gph.blobId), style: { opacity: S.ghostOpacity ?? 0.5 } }));
-  }
+  const stage = h('div', { class: 'stage' + (S.draw ? ' drawing' : '') + (S.align ? ' aligning' : '') });
+  stage.appendChild(h('div', { style: { paddingTop: ar * 100 + '%' } }));   // 依基準照片比例撐出高度
+  const clip = h('div', { class: 'stage-clip' });
+  const img = h('img', { class: 'layer', src: url, draggable: 'false', alt: '', style: layerStyle(ph) });
+  clip.appendChild(img);
+  const ghostNode = S.ghost || (S.align && ref ? ref.nodeId : '');
+  const gph = ghostNode && ghostNode !== S.nodeId ? M.primaryPhoto(p, ghostNode, S.angleId) : null;
+  if (gph) clip.appendChild(h('img', { class: 'layer ghost', src: await AR.blobUrl(gph.blobId), alt: '', style: { ...layerStyle(gph), opacity: S.ghostOpacity ?? 0.5 } }));
+  stage.appendChild(clip);
+
   const boxEls = new Map();
   const place = (el, r) => Object.assign(el.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' });
   regions.forEach((r) => {
     const el = h('div', { class: 'rbox' + (r.accel ? ' accel' : '') + (S.sel === r.id ? ' sel' : '') + (M.isOverridden(p, r, ph.id) ? ' over' : ''), 'data-id': r.id },
-      h('span', { class: 'rlabel' }, r.name), S.sel === r.id ? h('span', { class: 'handle' }) : null);
+      // 框在照片右半邊時，名稱改成靠框的右緣往左長，避免超出照片、把手機版面撐寬
+      h('span', { class: 'rlabel' + (getRect(r).x + getRect(r).w / 2 > 0.5 ? ' right' : '') }, r.name), S.sel === r.id ? h('span', { class: 'handle' }) : null);
     place(el, getRect(r));
     boxEls.set(r.id, el);
     stage.appendChild(el);
   });
 
+  // ---- 特寫預覽（對齊時即時更新） ----
+  const previews = h('div', { class: 'thumbs' });
+  const drawPreviews = () => previews.replaceChildren(...regions.map((r) => h('div', { class: 'pv' + (S.sel === r.id ? ' sel' : ''), onclick: async () => { if (!S.align) { S.sel = r.id; AR.render(); } } },
+    AR.img.cropThumb(url, M.regionRect(p, r, ph.id), ph, { width: 130 }), h('div', { class: 'small' }, (r.accel ? '🔴 ' : '') + r.name))));
+  drawPreviews();
+
+  // ---- 對齊 ----
+  const al = canAlign ? p.alignments[ph.id] : null;
+  const MIN_S = 0.2, MAX_S = 5, MAX_ROT = 15;
+  const toRef = (x, y) => { const b = stage.getBoundingClientRect(); return { u: (x - b.left) / b.width, v: (y - b.top) / b.width }; };
+  const center = () => ({ u: 0.5, v: ar / 2 });
+  const zoomAt = (k, q) => {
+    const s = Math.min(MAX_S, Math.max(MIN_S, al.s * k));
+    k = s / al.s;
+    const cu = 0.5 + al.tx, cv = ar / 2 + al.ty;
+    al.s = s; al.tx = q.u + (cu - q.u) * k - 0.5; al.ty = q.v + (cv - q.v) * k - ar / 2;
+  };
+  const readout = h('span', { class: 'muted small' });
+  let scaleInput = null, rotInput = null, saveTimer = null;
+  const showAlign = () => {
+    Object.assign(img.style, layerStyle(ph));
+    const pxW = frame.w || 1;
+    readout.textContent = `位移 ${Math.round(al.tx * pxW)}, ${Math.round(al.ty * pxW)} px　縮放 ${(al.s * 100).toFixed(1)}%　旋轉 ${(al.rot || 0).toFixed(1)}°`;
+    if (scaleInput) scaleInput.value = al.s * 100;
+    if (rotInput) rotInput.value = al.rot || 0;
+  };
+  /** 改了對齊：畫面立刻更新；存檔與特寫預覽稍後一次做 */
+  const commit = () => {
+    showAlign();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { AR.save(); drawPreviews(); }, 250);
+  };
+  const onePx = () => 1 / stage.getBoundingClientRect().width;   // 畫面上的 1 個像素（基準照片寬度＝1）
+  const setRot = (v) => { al.rot = Math.round(Math.min(MAX_ROT, Math.max(-MAX_ROT, v)) * 10) / 10; commit(); };
+
+  // ---- 拖曳：畫框／移動框／縮放框；對齊模式下改成移動、縮放照片 ----
   const clamp = (v) => Math.min(1, Math.max(0, v));
   let drag = null;
+  const pointers = new Map();
   const pt = (e) => { const b = stage.getBoundingClientRect(); return { x: clamp((e.clientX - b.left) / b.width), y: clamp((e.clientY - b.top) / b.height) }; };
   stage.addEventListener('pointerdown', (e) => {
+    if (S.align) {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      stage.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     const p0 = pt(e);
     const boxEl = e.target.closest('.rbox');
     if (S.draw) {
@@ -2535,6 +2737,22 @@ AR.views.crop = async (p) => {
     e.preventDefault();
   });
   stage.addEventListener('pointermove', (e) => {
+    if (S.align) {
+      if (!pointers.has(e.pointerId)) return;
+      const before = [...pointers.values()].map((q) => toRef(q.x, q.y));
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const after = [...pointers.values()].map((q) => toRef(q.x, q.y));
+      if (after.length === 1) { al.tx += after[0].u - before[0].u; al.ty += after[0].v - before[0].v; }
+      else {   // 雙指：兩指中點的移動＝平移，兩指距離的變化＝縮放
+        const mid = (a) => ({ u: (a[0].u + a[1].u) / 2, v: (a[0].v + a[1].v) / 2 });
+        const dist = (a) => Math.hypot(a[0].u - a[1].u, a[0].v - a[1].v) || 1e-6;
+        const m0 = mid(before), m1 = mid(after);
+        al.tx += m1.u - m0.u; al.ty += m1.v - m0.v;
+        zoomAt(dist(after) / dist(before), m1);
+      }
+      commit();
+      return;
+    }
     if (!drag) return;
     const q = pt(e), dx = q.x - drag.p0.x, dy = q.y - drag.p0.y, s = drag.start;
     if (drag.mode === 'draw') drag.rect = { x: Math.min(q.x, drag.p0.x), y: Math.min(q.y, drag.p0.y), w: Math.abs(dx), h: Math.abs(dy) };
@@ -2542,7 +2760,10 @@ AR.views.crop = async (p) => {
     if (drag.mode === 'resize') drag.rect = { ...s, w: Math.max(0.01, Math.min(s.w + dx, 1 - s.x)), h: Math.max(0.01, Math.min(s.h + dy, 1 - s.y)) };
     place(drag.el, drag.rect);
   });
-  stage.addEventListener('pointerup', async () => {
+  const endPointer = (e) => { pointers.delete(e.pointerId); };
+  stage.addEventListener('pointercancel', endPointer);
+  stage.addEventListener('pointerup', async (e) => {
+    if (S.align) return endPointer(e);
     if (!drag) return;
     const d = drag; drag = null;
     if (!d.rect) return;
@@ -2555,9 +2776,15 @@ AR.views.crop = async (p) => {
     } else setRect(d.r, d.rect);
     rerender();
   });
+  stage.addEventListener('wheel', (e) => {   // 滑鼠滾輪：以游標位置為中心縮放
+    if (!S.align) return;
+    e.preventDefault();
+    zoomAt(Math.exp(-e.deltaY * 0.0015), toRef(e.clientX, e.clientY));
+    commit();
+  }, { passive: false });
 
   // ---- 選取中的框 ----
-  const sel = regions.find((r) => r.id === S.sel);
+  const sel = !S.align && regions.find((r) => r.id === S.sel);
   const selPanel = sel ? h('div', { class: 'card' },
     h('div', { class: 'row wrap' },
       h('input', { class: 'grow', value: sel.name, oninput: (e) => { sel.name = e.target.value; AR.save(); } }),
@@ -2575,16 +2802,64 @@ AR.views.crop = async (p) => {
         S.sel = null; rerender();
       } }, '刪除框'))) : null;
 
-  const tools = h('div', { class: 'row wrap' },
-    h('button', { class: 'btn ' + (S.draw ? 'primary' : ''), onclick: async () => { S.draw = !S.draw; S.sel = null; AR.render(); } }, S.draw ? '✏️ 畫框中（在照片上拖曳）' : '＋ 新增框'),
-    h('label', { class: 'inline' }, '疊圖比對 ', AR.select([{ value: '', label: '不疊圖' }, ...nodeList.filter((n) => n.id !== S.nodeId).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) }))], S.ghost || '', (v) => { S.ghost = v; AR.render(); })),
-    S.ghost ? h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: S.ghostOpacity ?? 0.5, oninput: (e) => { S.ghostOpacity = +e.target.value; const g = stage.querySelector('.ghost'); if (g) g.style.opacity = e.target.value; } }) : null);
+  // ---- 對齊狀態與控制 ----
+  const alignStatus = isRef ? '這是基準照片：框請畫在這張上，其他照片對齊到這張。'
+    : !ref ? '這個角度沒有可當基準的照片（照片格式無法讀取尺寸）。'
+      : !canAlign ? '這張照片格式無法讀取尺寸，不能對齊。'
+        : M.alignmentOf(p, ph) ? `已對齊基準照片（縮放 ${(p.alignments[ph.id].s * 100).toFixed(1)}%、旋轉 ${(p.alignments[ph.id].rot || 0).toFixed(1)}°）。`
+          : '尚未對齊：框直接套用基準照片上的比例位置。';
+  const startAlign = async () => {
+    const n = Object.keys(p.regionOverrides[ph.id] || {}).length;
+    if (!p.alignments[ph.id]) {
+      if (n && !await AR.confirm(`這張照片有 ${n} 個框個別微調過。對齊後改用自動換算的位置，會清除這些微調。繼續？`)) return;
+      p.alignments[ph.id] = { tx: 0, ty: 0, s: 1, rot: 0 };
+      p.alignRefs[S.angleId] = ref.id;
+      delete p.regionOverrides[ph.id];
+    }
+    S.align = true; S.draw = false; S.sel = null; rerender();
+  };
+  const btn = (label, fn, title) => h('button', { class: 'btn small', title, onclick: (e) => { e.preventDefault(); fn(); } }, label);
+  let alignPanel = null;
+  if (S.align && al) {
+    scaleInput = h('input', { type: 'range', min: 50, max: 200, step: 0.1, value: al.s * 100, oninput: (e) => { zoomAt(+e.target.value / 100 / al.s, center()); commit(); } });
+    rotInput = h('input', { type: 'range', min: -MAX_ROT, max: MAX_ROT, step: 0.1, value: al.rot || 0, oninput: (e) => setRot(+e.target.value) });
+    alignPanel = h('div', { class: 'card align-panel' },
+      h('div', { class: 'row wrap' }, h('b', null, '📐 對齊到基準照片'), readout),
+      h('p', { class: 'muted small' }, '拖曳照片移動；滑鼠滾輪或雙指開合縮放。讓照片和半透明的基準照片重疊。'),
+      h('div', { class: 'align-grid' },
+        h('span', { class: 'muted small' }, '位移（1 px）'),
+        h('div', { class: 'row wrap' },
+          btn('←', () => { al.tx -= onePx(); commit(); }, '往左 1 px'), btn('→', () => { al.tx += onePx(); commit(); }, '往右 1 px'),
+          btn('↑', () => { al.ty -= onePx(); commit(); }, '往上 1 px'), btn('↓', () => { al.ty += onePx(); commit(); }, '往下 1 px')),
+        h('span', { class: 'muted small' }, '縮放'),
+        h('div', { class: 'row wrap' },
+          btn('−', () => { zoomAt(1 / 1.002, center()); commit(); }, '縮小 0.2%'), scaleInput, btn('＋', () => { zoomAt(1.002, center()); commit(); }, '放大 0.2%')),
+        h('span', { class: 'muted small' }, `旋轉（±${MAX_ROT}°）`),
+        h('div', { class: 'row wrap' },
+          btn('−1°', () => setRot((al.rot || 0) - 1)), btn('−0.1°', () => setRot((al.rot || 0) - 0.1)), rotInput,
+          btn('+0.1°', () => setRot((al.rot || 0) + 0.1)), btn('+1°', () => setRot((al.rot || 0) + 1))),
+        h('span', { class: 'muted small' }, '基準照片透明度'),
+        h('div', { class: 'row' }, h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: S.ghostOpacity ?? 0.5, oninput: (e) => { S.ghostOpacity = +e.target.value; const g = stage.querySelector('.ghost'); if (g) g.style.opacity = e.target.value; } }))),
+      h('div', { class: 'row wrap end' },
+        h('button', { class: 'btn ghost danger', onclick: async () => {
+          if (!await AR.confirm('清除這張照片的對齊？框會回到直接套用比例位置。')) return;
+          delete p.alignments[ph.id]; S.align = false; rerender();
+        } }, '清除對齊'),
+        h('button', { class: 'btn', onclick: () => { Object.assign(al, { tx: 0, ty: 0, s: 1, rot: 0 }); commit(); } }, '重設'),
+        h('button', { class: 'btn primary', onclick: () => { clearTimeout(saveTimer); S.align = false; rerender(); } }, '完成')));
+    showAlign();
+  }
 
-  const previews = h('div', { class: 'thumbs' }, regions.map((r) => h('div', { class: 'pv' + (S.sel === r.id ? ' sel' : ''), onclick: async () => { S.sel = r.id; AR.render(); } },
-    AR.img.cropThumb(url, getRect(r), ph, { width: 130 }), h('div', { class: 'small' }, (r.accel ? '🔴 ' : '') + r.name))));
+  const tools = h('div', { class: 'row wrap' },
+    !S.align && h('button', { class: 'btn ' + (S.draw ? 'primary' : ''), onclick: async () => { S.draw = !S.draw; S.sel = null; AR.render(); } }, S.draw ? '✏️ 畫框中（在照片上拖曳）' : '＋ 新增框'),
+    canAlign && !S.align && h('button', { class: 'btn', onclick: startAlign }, M.alignmentOf(p, ph) ? '📐 調整對齊' : '📐 對齊到基準照片'),
+    h('label', { class: 'inline' }, S.align ? '參考照片 ' : '疊圖比對 ',
+      AR.select([{ value: '', label: S.align ? '基準照片' : '不疊圖' }, ...nodeList.filter((n) => n.id !== S.nodeId).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) }))], S.ghost || '', (v) => { S.ghost = v; AR.render(); })),
+    !S.align && gph ? h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: S.ghostOpacity ?? 0.5, oninput: (e) => { S.ghostOpacity = +e.target.value; const g = stage.querySelector('.ghost'); if (g) g.style.opacity = e.target.value; } }) : null);
 
   return h('div', { class: 'page' }, head,
-    h('section', { class: 'panel' }, tools, stage, selPanel, h('h3', null, '這張照片裁出來的特寫'), regions.length ? previews : h('p', { class: 'muted' }, '還沒有框。按「新增框」後在照片上拖曳。')));
+    h('section', { class: 'panel' }, tools, h('div', { class: 'muted small' }, alignStatus), stage, alignPanel, selPanel,
+      h('h3', null, '這張照片裁出來的特寫'), regions.length ? previews : h('p', { class: 'muted' }, '還沒有框。按「新增框」後在照片上拖曳。')));
 };
 
 
@@ -2720,18 +2995,19 @@ AR.views.issues = async (p) => {
     h('h2', null, '逐分項判定'),
     h('p', { class: 'muted' }, '每個分項各自判定，會填進報告 5.1 Summary Table 與 8.1 Checklist。記錄問題時，該分項會自動標成 Defect（可改成 Fail）。'),
     p.tests.map((t) => h('div', { class: 'card' }, h('b', null, t.name),
-      h('table', { class: 'tbl' },
-        h('tr', null, ['分項', '判定', 'Pre/Post-Functional Check', 'Note（備註）', '問題'].map((x) => h('th', null, x))),
+      h('table', { class: 'tbl stack' },
+        h('tr', { class: 'thead' }, ['分項', '判定', 'Pre/Post-Functional Check', 'Note（備註）', '問題'].map((x) => h('th', null, x))),
         M.orderedSubitems(p, t).map((s) => {
           const warn = M.verdictWarning(p, s.id);
           const iss = M.issuesOf(p, s.id);
           const v = p.verdicts[s.id] || '';
+          // data-label：手機版把每列改成直排卡片時，當作每格的欄名（見 styles.css 的 .tbl.stack）
           return h('tr', null,
-            h('td', null, s.name, h('div', { class: 'muted small' }, s.en)),
-            h('td', null, AR.select(D.verdicts, v, (x) => { p.verdicts[s.id] = x; AR.save(); AR.render(); }, { class: 'v-' + (v || 'none') })),
-            h('td', null, h('input', { value: note(s.id).func ?? '', placeholder: v && v !== 'fail' ? 'normal' : '', oninput: (e) => { note(s.id).func = e.target.value; AR.save(); } })),
-            h('td', null, h('input', { value: note(s.id).note || '', oninput: (e) => { note(s.id).note = e.target.value; AR.save(); } })),
-            h('td', null, iss.map((i) => h('a', { href: '#', onclick: async (e) => { e.preventDefault(); AR.issueEditor(p, AR.clone(i), false); } }, `${M.issueTag(i)} `)),
+            h('td', { class: 'lead' }, s.name, h('div', { class: 'muted small' }, s.en)),
+            h('td', { 'data-label': '判定' }, AR.select(D.verdicts, v, (x) => { p.verdicts[s.id] = x; AR.save(); AR.render(); }, { class: 'v-' + (v || 'none') })),
+            h('td', { 'data-label': 'Functional Check' }, h('input', { value: note(s.id).func ?? '', placeholder: v && v !== 'fail' ? 'normal' : '', oninput: (e) => { note(s.id).func = e.target.value; AR.save(); } })),
+            h('td', { 'data-label': 'Note（備註）' }, h('input', { value: note(s.id).note || '', oninput: (e) => { note(s.id).note = e.target.value; AR.save(); } })),
+            h('td', { 'data-label': '問題', class: iss.length || warn ? '' : 'blank' }, iss.map((i) => h('a', { href: '#', onclick: async (e) => { e.preventDefault(); AR.issueEditor(p, AR.clone(i), false); } }, `${M.issueTag(i)} `)),
               warn ? h('span', { class: 'warn-text small' }, '⚠ ' + warn) : null));
         })))),
     h('div', { class: 'row' }, h('button', { class: 'btn small ghost', onclick: async () => {
@@ -2743,11 +3019,13 @@ AR.views.issues = async (p) => {
   const issueList = h('section', { class: 'panel' },
     h('h2', null, '問題清單'),
     h('p', { class: 'muted small' }, '報告的 Issue Lists 頁會列出所有問題，並為每個問題產生一頁（#01、#02…）。'),
-    p.issues.length ? h('table', { class: 'tbl' },
-      h('tr', null, ['#', '分項', '零件', 'Descriptions', 'Severity', 'Status', '照片'].map((x) => h('th', null, x))),
+    p.issues.length ? h('table', { class: 'tbl stack' },
+      h('tr', { class: 'thead' }, ['#', '分項', '零件', 'Descriptions', 'Severity', 'Status', '照片'].map((x) => h('th', null, x))),
       p.issues.map((i) => h('tr', { class: 'click', onclick: async () => AR.issueEditor(p, AR.clone(i), false) },
-        h('td', null, M.issueTag(i)), h('td', null, M.subLabel(p, i.subitemId)), h('td', null, i.part), h('td', null, i.title),
-        h('td', null, i.severity), h('td', null, i.status), h('td', null, (i.refs || []).length))))
+        h('td', { class: 'lead' }, M.issueTag(i)), h('td', { 'data-label': '分項' }, M.subLabel(p, i.subitemId)),
+        h('td', { 'data-label': '零件' }, i.part), h('td', { 'data-label': 'Descriptions' }, i.title),
+        h('td', { 'data-label': 'Severity' }, i.severity), h('td', { 'data-label': 'Status' }, i.status),
+        h('td', { 'data-label': '照片' }, (i.refs || []).length))))
       : h('p', { class: 'muted' }, '目前沒有問題紀錄。'),
     h('button', { class: 'btn primary', onclick: async () => AR.issueEditor(p, AR.newIssue(), true) }, '＋ 新增問題'));
 

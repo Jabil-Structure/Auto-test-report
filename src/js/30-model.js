@@ -15,7 +15,13 @@
  *   photos: [{ id, nodeId, itemId, blobId, w, h, takenAt, by, note }],
  *            // 架設照（報告 6.1）：nodeId=null, itemId='setup', subitemId
  *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accel, baseNodeId }],  // 母圖裁切框（比例座標 0~1）
- *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框
+ *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框（基準照片座標）
+ *   alignRefs: { [angleId]: photoId },                      // 每個角度的對齊基準照片（第一次對齊時固定下來）
+ *   alignments: { [photoId]: { tx, ty, s, rot } },          // 照片對齊到基準照片的位置（見 alignedRect）
+ *            // 座標系：以基準照片寬度為 1、左上角為原點（高度 = 基準照片 h/w）。
+ *            // 照片寬度縮放成 s，中心放在 (0.5+tx, 高/2+ty)，再以中心順時針轉 rot 度。
+ *            // 框（regions[].rect 與 regionOverrides）一律記在基準照片的比例座標上；
+ *            // 沒有對齊資料的照片，比例座標直接套用（與舊版相同）。
  *   assignments: { [groupId]: { before, after, include: { [key]: bool } } },
  *   verdicts: { [subitemId]: ''|'pass'|'defect'|'fail'|'skip' },
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
@@ -43,7 +49,7 @@ AR.model = (() => {
         ...D.parts.map((n) => ({ id: AR.uid('c_'), name: n, kind: 'part', enabled: true })),
         { id: 'unsorted', name: '未分類（整批上傳）', kind: 'unsorted', enabled: true },
       ],
-      photos: [], regions: [], regionOverrides: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
+      photos: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
       checkItems: D.checkItems, config: { table: '', torque: '' },
     };
   }
@@ -163,6 +169,8 @@ AR.model = (() => {
     }
     for (const r of p.responses || []) if (r.accelId === undefined) r.accelId = '';
     p.subNotes = p.subNotes || {};
+    p.alignRefs = p.alignRefs || {};
+    p.alignments = p.alignments || {};
     if (p.checkItems === undefined) p.checkItems = D.checkItems;
     p.config = p.config || { table: '', torque: '' };
     p.schema = SCHEMA;
@@ -207,9 +215,55 @@ AR.model = (() => {
   const primaryPhoto = (p, nodeId, angleId) => photosOf(p, nodeId, angleId)[0] || null;
   const setupPhotos = (p, subId) => p.photos.filter((ph) => ph.itemId === 'setup' && ph.subitemId === subId);
 
-  /** 某張照片上某個框的位置：有微調用微調，沒有就用母框 */
-  const regionRect = (p, region, photoId) =>
+  /* ---------- 對齊（同角度照片對齊到基準照片） ---------- */
+
+  /** 這個角度的基準照片：已固定的優先，否則用最早節點的第一張。沒有尺寸（例如 HEIC）的照片不能當基準。 */
+  function alignRef(p, angleId) {
+    const pinned = p.alignRefs && p.photos.find((ph) => ph.id === p.alignRefs[angleId]);
+    if (pinned) return pinned;
+    for (const n of sortedNodes(p)) { const ph = primaryPhoto(p, n.id, angleId); if (ph) return ph.w && ph.h ? ph : null; }
+    return null;
+  }
+  /** 照片的對齊資料；基準照片本身、或沒有基準時回傳 null */
+  function alignmentOf(p, ph) {
+    const al = ph && p.alignments && p.alignments[ph.id];
+    if (!al || !ph.w || !ph.h) return null;
+    const ref = alignRef(p, ph.itemId);
+    return ref && ref.id !== ph.id ? al : null;
+  }
+  /** 基準照片比例座標上的框 → 這張照片上的框 { x, y, w, h, rot }。
+   *  x/y/w/h 是框還沒旋轉時、以框中心為準的比例座標；rot 是框在照片像素座標裡的旋轉角度（度，順時針）。 */
+  function alignedRect(p, ph, rect) {
+    const al = alignmentOf(p, ph);
+    if (!al) return rect;
+    const ref = alignRef(p, ph.itemId);
+    const ar = ref.h / ref.w, ap = ph.h / ph.w, t = (al.rot || 0) * Math.PI / 180;
+    const du = rect.x + rect.w / 2 - (0.5 + al.tx), dv = (rect.y + rect.h / 2) * ar - (ar / 2 + al.ty);
+    const lx = (du * Math.cos(t) + dv * Math.sin(t)) / al.s;
+    const ly = (-du * Math.sin(t) + dv * Math.cos(t)) / al.s;
+    const w = rect.w / al.s, hgt = (rect.h * ar) / (al.s * ap);
+    const cx = lx + 0.5, cy = ly / ap + 0.5;
+    return { x: cx - w / 2, y: cy - hgt / 2, w, h: hgt, rot: -(al.rot || 0) };
+  }
+  /** 照片被刪除、或改歸到別的角度／節點時呼叫：清掉它的對齊；它若是基準照片，該角度所有對齊一起清掉 */
+  function forgetAlignment(p, ph, angleId = ph.itemId) {
+    if (!p.alignments) return;
+    delete p.alignments[ph.id];
+    if (p.alignRefs && p.alignRefs[angleId] === ph.id) {
+      delete p.alignRefs[angleId];
+      p.photos.filter((x) => x.itemId === angleId).forEach((x) => delete p.alignments[x.id]);
+    }
+  }
+
+  /** 某個框在基準照片座標上的位置：這張照片有微調用微調，沒有就用母框（③ 框選裁切畫面用這個） */
+  const regionRefRect = (p, region, photoId) =>
     (p.regionOverrides[photoId] && p.regionOverrides[photoId][region.id]) || region.rect;
+  /** 某張照片上某個框的實際位置（已套用對齊；裁切、縮圖、報告都用這個） */
+  const regionRect = (p, region, photoId) => {
+    const r = regionRefRect(p, region, photoId);
+    const ph = p.alignments && p.alignments[photoId] && p.photos.find((x) => x.id === photoId);
+    return ph ? alignedRect(p, ph, r) : r;
+  };
   const isOverridden = (p, region, photoId) => !!(p.regionOverrides[photoId] && p.regionOverrides[photoId][region.id]);
 
   /** 報告大項建議的測試前／後節點 */
@@ -317,6 +371,15 @@ AR.model = (() => {
     unionBy(local.issues, incoming.issues);
     unionBy(local.responses, incoming.responses);
     for (const [ph, ov] of Object.entries(incoming.regionOverrides || {})) local.regionOverrides[ph] = { ...ov, ...(local.regionOverrides[ph] || {}) };
+    // 對齊：同一個角度的基準照片相同（或本機還沒有基準）才收對方的對齊資料，本機已有的不覆蓋
+    for (const [angleId, refId] of Object.entries(incoming.alignRefs || {})) {
+      if (local.alignRefs[angleId] && local.alignRefs[angleId] !== refId) continue;
+      local.alignRefs[angleId] = refId;
+      for (const ph of local.photos.filter((x) => x.itemId === angleId)) {
+        const al = incoming.alignments[ph.id];
+        if (al && !local.alignments[ph.id]) local.alignments[ph.id] = al;
+      }
+    }
     for (const [s, v] of Object.entries(incoming.verdicts || {})) if (!local.verdicts[s]) local.verdicts[s] = v;
     for (const [s, v] of Object.entries(incoming.subNotes || {})) if (!local.subNotes[s]) local.subNotes[s] = v;
     for (const [k, v] of Object.entries(incoming.info || {})) if (!local.info[k]) local.info[k] = v;
@@ -327,7 +390,8 @@ AR.model = (() => {
   return {
     SCHEMA, newProject, makeTest, addTest, removeTest, regroupByAxis, migrate, allSubitems, subitem, testOf, subLabel,
     orderedSubitems, nodePos, sortedNodes, nodeIndex, nodeLabel, nodeLabelEn, items, enabledItems, itemName, itemNameEn,
-    photosOf, primaryPhoto, setupPhotos, regionRect, isOverridden, suggestAssignment, assignment, assignmentWarnings,
+    photosOf, primaryPhoto, setupPhotos, regionRect, regionRefRect, isOverridden, alignRef, alignmentOf, alignedRect, forgetAlignment,
+    suggestAssignment, assignment, assignmentWarnings,
     issuesOf, verdictWarning, verdictEn, testStatus, testProgress, renumberIssues, issueTag, parseTable, parseCheckItems,
     history, merge,
   };

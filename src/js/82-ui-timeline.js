@@ -26,8 +26,8 @@ AR.photoViewer = async (p, ph, onChange) => {
   const where = isSetup
     ? h('label', null, '所屬分項（報告 6.1 Testing Setup）', AR.select(p.timeline.map((sid) => ({ value: sid, label: M.subLabel(p, sid) })), ph.subitemId, (v) => { ph.subitemId = v; done(); }))
     : h('div', { class: 'grid2' },
-      h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { ph.itemId = v; done(); })),
-      h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { ph.nodeId = v; done(); })));
+      h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { M.forgetAlignment(p, ph); ph.itemId = v; done(); })),
+      h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { M.forgetAlignment(p, ph); ph.nodeId = v; done(); })));
   const title = isSetup ? `架設照｜${M.subLabel(p, ph.subitemId)}` : `${M.itemName(p, ph.itemId)}｜${M.nodeLabel(p, ph.nodeId)}`;
   const m = AR.modal(title, h('div', null,
     h('img', { class: 'big', src: url }),
@@ -37,6 +37,7 @@ AR.photoViewer = async (p, ph, onChange) => {
     h('div', { class: 'muted small' }, `拍攝/加入時間：${AR.fmtTime(ph.takenAt)}　${ph.w}×${ph.h}`),
     h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => {
       if (!await AR.confirm('刪除這張照片？')) return;
+      M.forgetAlignment(p, ph);
       p.photos = p.photos.filter((x) => x !== ph);
       delete p.regionOverrides[ph.id];
       p.issues.forEach((i) => (i.refs = (i.refs || []).filter((r) => r.photoId !== ph.id)));
@@ -86,6 +87,7 @@ AR.views.timeline = async (p) => {
       n.after && h('button', { class: 'btn ghost small danger', onclick: async (e) => {
         e.stopPropagation();
         if (photos.length && !await AR.confirm(`這個節點有 ${photos.length} 張照片，刪除節點會一併刪除照片。確定？`)) return;
+        p.photos.filter((x) => x.nodeId === n.id).forEach((x) => M.forgetAlignment(p, x));
         p.photos = p.photos.filter((x) => x.nodeId !== n.id);
         p.nodes = p.nodes.filter((x) => x !== n);
         Object.values(p.assignments).forEach((a) => { if (a.before === n.id) delete a.before; if (a.after === n.id) delete a.after; });

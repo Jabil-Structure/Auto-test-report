@@ -5,7 +5,7 @@
  *   id, name, schema, createdAt, updatedAt,
  *   info: { projectName, codeName, phase, sku, engineer, technician, approval,
  *           testDate, reportDate, revision, lab, labAddress },      // 基本資料（報告英文）
- *   groups: [{ id, name }],                                 // 報告大項（共用一組測試前/後照片的測項群組）
+ *   groups: [{ id, name }],                                 // 測項群組：只用於時間軸依軸向交錯排列（regroupByAxis），與照片對應無關
  *   tests: [{ id, libKey, kind:'vib'|'shock', name, sheet, groupId,
  *             purpose, spec, profile, level, equipment, tools,  // 報告文字與表格（英文，可刪改）
  *             subitems: [{ id, axis, dir, name, en, short, setup }] }],
@@ -22,7 +22,7 @@
  *            // 照片寬度縮放成 s，中心放在 (0.5+tx, 高/2+ty)，再以中心順時針轉 rot 度。
  *            // 框（regions[].rect 與 regionOverrides）一律記在基準照片的比例座標上；
  *            // 沒有對齊資料的照片，比例座標直接套用（與舊版相同）。
- *   assignments: { [groupId]: { before, after, include: { [key]: bool } } },
+ *   assignments: { [testId]: { before, after, include: { [key]: bool } } },  // 每個測項（報告一個工作表）各自的測試前／後照片
  *   verdicts: { [subitemId]: ''|'pass'|'defect'|'fail'|'skip' },
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
  *   issues: [{ id, no, subitemId, part, title, desc, severity, status, defectNo, checkItem,
@@ -173,6 +173,14 @@ AR.model = (() => {
     p.alignments = p.alignments || {};
     if (p.checkItems === undefined) p.checkItems = D.checkItems;
     p.config = p.config || { table: '', torque: '' };
+    // 測試前／後照片改成每個測項各自一組：舊資料存在報告大項（group id）底下，複製給大項裡的每個測項
+    p.assignments = p.assignments || {};
+    for (const g of p.groups || []) {
+      const ga = p.assignments[g.id];
+      if (!ga) continue;
+      for (const t of (p.tests || []).filter((x) => x.groupId === g.id)) if (!p.assignments[t.id]) p.assignments[t.id] = AR.clone(ga);
+      delete p.assignments[g.id];
+    }
     p.schema = SCHEMA;
     return p;
   }
@@ -266,21 +274,27 @@ AR.model = (() => {
   };
   const isOverridden = (p, region, photoId) => !!(p.regionOverrides[photoId] && p.regionOverrides[photoId][region.id]);
 
-  /** 報告大項建議的測試前／後節點 */
-  function suggestAssignment(p, groupId) {
-    const subIds = p.tests.filter((t) => t.groupId === groupId).flatMap((t) => t.subitems.map((s) => s.id));
-    const idx = subIds.map((id) => p.timeline.indexOf(id)).filter((i) => i >= 0);
-    if (!idx.length) return { before: null, after: null };
-    const first = Math.min(...idx), last = Math.max(...idx);
+  /** 測項建議的測試前／後節點：
+   *  測試前＝最一開始的測試前節點；
+   *  測試後＝這個測項有問題紀錄時，最早發生問題的分項做完後的第一個節點（issueId 記下依據的問題）；
+   *          沒有問題時，時間軸上全部分項做完後的第一個節點 */
+  function suggestAssignment(p, testId) {
+    if (!p.timeline.length) return { before: null, after: null, issueId: null };
     const ns = sortedNodes(p);
-    const before = [...ns].reverse().find((n) => nodePos(p, n) < first);
-    const after = ns.find((n) => nodePos(p, n) >= last);
-    return { before: before ? before.id : null, after: after ? after.id : null };
+    const before = [...ns].reverse().find((n) => nodePos(p, n) < 0);
+    const t = p.tests.find((x) => x.id === testId);
+    const subIds = new Set(t ? t.subitems.map((s) => s.id) : []);
+    const at = (i) => p.timeline.indexOf(i.subitemId);
+    const issue = p.issues.filter((i) => subIds.has(i.subitemId) && at(i) >= 0)
+      .sort((x, y) => at(x) - at(y) || (x.no || 0) - (y.no || 0))[0] || null;
+    const from = issue ? at(issue) : p.timeline.length - 1;
+    const after = ns.find((n) => nodePos(p, n) >= from);
+    return { before: before ? before.id : null, after: after ? after.id : null, issueId: issue ? issue.id : null };
   }
 
-  function assignment(p, groupId) {
-    const sug = suggestAssignment(p, groupId);
-    const a = p.assignments[groupId] || {};
+  function assignment(p, testId) {
+    const sug = suggestAssignment(p, testId);
+    const a = p.assignments[testId] || {};
     return {
       before: a.before !== undefined ? a.before : sug.before,
       after: a.after !== undefined ? a.after : sug.after,
@@ -290,20 +304,22 @@ AR.model = (() => {
   }
 
   /** 對應不合理時的提醒（只提醒，不阻止） */
-  function assignmentWarnings(p, groupId) {
+  function assignmentWarnings(p, testId) {
     const w = [];
-    const a = assignment(p, groupId);
-    const tests = p.tests.filter((t) => t.groupId === groupId);
-    if (!tests.length) return ['這個報告大項沒有任何測項。'];
+    const a = assignment(p, testId);
+    const tests = p.tests.filter((t) => t.id === testId);
+    if (!tests.length) return ['找不到這個測項。'];
     if (!a.before) w.push('尚未指定測試前照片。');
-    if (!a.after) w.push('尚未指定測試後照片（這個大項做完後還沒有拍照節點）。');
+    if (!a.after) w.push(a.suggested.issueId ? '尚未指定測試後照片（發生問題後還沒有拍一組照片）。' : '尚未指定測試後照片（全部測項做完後還沒有拍一組照片）。');
     if (a.before && a.after) {
       const pb = nodePos(p, p.nodes.find((n) => n.id === a.before) || {});
       const pa = nodePos(p, p.nodes.find((n) => n.id === a.after) || {});
       if (pa <= pb) w.push('測試後節點不晚於測試前節點，請確認。');
       const subIdx = tests.flatMap((t) => t.subitems).map((s) => p.timeline.indexOf(s.id));
-      if (pa < Math.max(...subIdx)) w.push('測試後節點之後還有這個大項的分項，照片可能不是全部做完後拍的。');
-      if (pb >= Math.min(...subIdx)) w.push('測試前節點在這個大項的第一個分項之後。');
+      // 依問題建議的測試後照片本來就在測項做完前，不提醒
+      const byIssue = a.suggested.issueId && a.after === a.suggested.after;
+      if (!byIssue && pa < Math.max(...subIdx)) w.push('測試後照片之後還有這個測項的分項，照片可能不是這個測項全部做完後拍的。');
+      if (pb >= Math.min(...subIdx)) w.push('測試前照片是在這個測項的第一個分項之後拍的。');
     }
     if (a.before && a.after) {
       const missing = enabledItems(p, ['angle']).filter((c) => !photosOf(p, a.before, c.id).length || !photosOf(p, a.after, c.id).length);

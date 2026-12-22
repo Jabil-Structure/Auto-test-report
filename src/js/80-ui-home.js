@@ -17,7 +17,7 @@ AR.views.home = async () => {
         h('input', { type: 'checkbox', checked: sel.has(t.key), onchange: (e) => (e.target.checked ? sel.add(t.key) : sel.delete(t.key)) }),
         `${t.name}（${t.kind === 'vib' ? 'X／Y／Z 三軸' : '六個面'}）`)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => (merge = e.target.checked) }),
-        '勾選的測項交錯一起做（同一軸的震動與衝擊一起做），共用一組測試前與測試後照片'),
+        '勾選的測項交錯一起做（時間軸上同一軸的震動與衝擊排在一起）'),
       h('div', { class: 'row end' }, h('button', { class: 'btn primary', onclick: async () => {
         const M = AR.model;
         const p = M.newProject(name || '新測試案');

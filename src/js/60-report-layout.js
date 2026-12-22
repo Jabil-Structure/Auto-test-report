@@ -291,8 +291,7 @@ AR.report = (() => {
     cols.forEach((w, i) => (ws.getColumn(i + 1).width = w));
     const LAST = 12;                                  // L 欄
     const i = p.info;
-    const g = p.groups.find((x) => x.id === t.groupId) || p.groups[0];
-    const a = M.assignment(p, g.id);
+    const a = M.assignment(p, t.id);
     const inc = (key) => a.include[key] !== false;
     const subs = M.orderedSubitems(p, t);
     const status = M.testStatus(p, t);

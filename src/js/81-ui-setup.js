@@ -1,4 +1,4 @@
-/* 81-ui-setup.js — 基本資料、報告大項、測項與報告文字、報告共用表格、拍照清單 */
+/* 81-ui-setup.js — 基本資料、測項與報告文字、報告共用表格、拍照清單 */
 'use strict';
 
 AR.views.setup = async (p) => {
@@ -17,24 +17,10 @@ AR.views.setup = async (p) => {
     h('div', { class: 'grid2' }, D.infoFields.map((f) => h('label', null, f.label,
       h('input', { type: f.type || 'text', value: p.info[f.key] || '', oninput: (e) => { p.info[f.key] = e.target.value; save(); } })))));
 
-  const groupOpts = p.groups.map((g) => ({ value: g.id, label: g.name }));
-  const groups = h('section', { class: 'panel' },
-    h('h2', null, '報告大項'),
-    h('p', { class: 'muted' }, '交錯一起做的測項放在同一個大項，共用一組測試前與全部做完後的測試後照片；沒有合併做的測項各自一個大項。'),
-    p.groups.map((g) => h('div', { class: 'row' },
-      h('input', { value: g.name, oninput: (e) => { g.name = e.target.value; save(); } }),
-      h('span', { class: 'muted small nowrap' }, `${p.tests.filter((t) => t.groupId === g.id).length} 個測項`),
-      p.groups.length > 1 && h('button', { class: 'btn ghost small danger', onclick: async () => {
-        if (p.tests.some((t) => t.groupId === g.id)) return AR.alert('請先把這個大項裡的測項移到其他大項。');
-        p.groups = p.groups.filter((x) => x !== g); delete p.assignments[g.id]; rerender();
-      } }, '刪除'))),
-    h('button', { class: 'btn small', onclick: async () => { p.groups.push({ id: AR.uid('g_'), name: `報告大項 ${p.groups.length + 1}` }); rerender(); } }, '＋ 新增報告大項'));
-
   const testCard = (t) => h('div', { class: 'card' },
     h('div', { class: 'row wrap' },
       h('label', { class: 'grow' }, '測項名稱（報告標題，英文）', h('input', { value: t.name, oninput: (e) => { t.name = e.target.value; save(); } })),
       h('label', null, '工作表名稱', h('input', { value: t.sheet || '', maxlength: 31, style: 'width:11em', oninput: (e) => { t.sheet = e.target.value; save(); } })),
-      h('label', null, '報告大項', AR.select(groupOpts, t.groupId, (v) => { t.groupId = v; rerender(); })),
       h('button', { class: 'btn ghost small danger', onclick: async () => {
         if (!await AR.confirm(`刪除測項「${t.name}」？已拍的照片會保留。`)) return;
         M.removeTest(p, t.id); rerender();
@@ -63,7 +49,7 @@ AR.views.setup = async (p) => {
     h('div', { class: 'row wrap' },
       AR.select(D.testLibrary.map((t) => ({ value: t.key, label: `${t.name}（${t.kind === 'vib' ? '三軸' : '六面'}）` })), addKey, (v) => (addKey = v)),
       h('button', { class: 'btn', onclick: async () => { M.addTest(p, addKey); rerender(); } }, '＋ 加入測項'),
-      h('button', { class: 'btn ghost', onclick: async () => { if (await AR.confirm('依軸向重新排列時間軸？（同一大項的測項，同一軸放在一起）')) { M.regroupByAxis(p); rerender(); } } }, '依軸向重排時間軸')));
+      h('button', { class: 'btn ghost', onclick: async () => { if (await AR.confirm('依軸向重新排列時間軸？（交錯一起做的測項，同一軸的震動與衝擊放在一起）')) { M.regroupByAxis(p); rerender(); } } }, '依軸向重排時間軸')));
 
   const shared = h('section', { class: 'panel' },
     h('h2', null, '報告共用內容（每個測項頁都會用到）'),
@@ -122,5 +108,5 @@ AR.views.setup = async (p) => {
         rerender(); AR.toast('已套用機種清單');
       } }, '套用機種清單')));
 
-  return h('div', { class: 'page' }, info, groups, tests, shared, checklist);
+  return h('div', { class: 'page' }, info, tests, shared, checklist);
 };

@@ -1,4 +1,4 @@
-/* 87-ui-report.js — 出報告前：指定每個報告大項的測試前／後照片、勾選要放的照片、報告設定，產生 Excel */
+/* 87-ui-report.js — 出報告前：指定每個測項的測試前／後照片、勾選要放的照片、報告設定，產生 Excel */
 'use strict';
 
 AR.views.report = async (p) => {
@@ -6,18 +6,20 @@ AR.views.report = async (p) => {
   const rerender = () => { AR.save(); AR.render(); };
   const nodeOpts = [{ value: '', label: '（不指定）' }, ...M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) }))];
 
-  const groupPanels = p.groups.filter((g) => p.tests.some((t) => t.groupId === g.id)).map((g) => {
-    const a = M.assignment(p, g.id);
-    const st = (p.assignments[g.id] = p.assignments[g.id] || {});
-    const warns = M.assignmentWarnings(p, g.id);
+  const testPanels = p.tests.map((t) => {
+    const a = M.assignment(p, t.id);
+    const st = (p.assignments[t.id] = p.assignments[t.id] || {});
+    const warns = M.assignmentWarnings(p, t.id);
     const inc = (key) => a.include[key] !== false;
     const setInc = (key, v) => { st.include = st.include || {}; st.include[key] = v; AR.save(); };
     const has = (itemId) => (a.before && M.photosOf(p, a.before, itemId).length) || (a.after && M.photosOf(p, a.after, itemId).length);
     const chk = (key, label, avail) => h('label', { class: 'check' + (avail ? '' : ' dim') }, h('input', { type: 'checkbox', checked: inc(key), onchange: (e) => setInc(key, e.target.checked) }), label + (avail ? '' : '（無照片）'));
-    const sugTag = (k) => (a[k] === a.suggested[k] ? h('span', { class: 'tag ok' }, '系統建議') : h('span', { class: 'tag' }, '手動指定'));
+    const sugIssue = a.suggested.issueId && p.issues.find((i) => i.id === a.suggested.issueId);
+    const sugTag = (k) => (a[k] === a.suggested[k]
+      ? h('span', { class: 'tag ok' }, k === 'after' && sugIssue ? `系統建議（依問題 ${M.issueTag(sugIssue)}）` : '系統建議')
+      : h('span', { class: 'tag' }, '手動指定'));
     return h('section', { class: 'panel' },
-      h('h2', null, g.name),
-      h('div', { class: 'muted small' }, '包含：' + p.tests.filter((t) => t.groupId === g.id).map((t) => t.name).join('、')),
+      h('h2', null, t.name),
       h('div', { class: 'grid2' },
         h('label', null, h('span', null, '測試前照片（報告 4.3 Pictures） ', sugTag('before')), AR.select(nodeOpts, a.before || '', (v) => { st.before = v || null; rerender(); })),
         h('label', null, h('span', null, '測試後照片（報告 8.3 Post-check record） ', sugTag('after')), AR.select(nodeOpts, a.after || '', (v) => { st.after = v || null; rerender(); }))),
@@ -49,7 +51,7 @@ AR.views.report = async (p) => {
   return h('div', { class: 'page' },
     h('section', { class: 'panel' },
       h('h2', null, '產生報告'),
-      h('p', { class: 'muted' }, '依公司報告格式產生：Cover、Summary、每個測項一頁（1. Purposes ~ 8. Testing Detail Results）、Issue Lists、每個問題一頁。系統已依時間軸預填每個報告大項的測試前／後照片，請確認或改選。沒選進報告的照片仍完整留存。'),
+      h('p', { class: 'muted' }, '依公司報告格式產生：Cover、Summary、每個測項一頁（1. Purposes ~ 8. Testing Detail Results）、Issue Lists、每個問題一頁。每個測項各自選測試前／後照片，系統預填：測試前＝最一開始的測試前照片；測試後＝全部測項做完後拍的那組，這個測項有問題紀錄時改用最早發生問題的分項做完後拍的那組。要調整就各自改選。沒選進報告的照片仍完整留存。'),
       undecided ? h('p', { class: 'warn-text' }, `⚠ 還有 ${undecided} 個分項未判定。`) : null,
       h('p', { class: 'muted small' }, '系統內沒有的資料（4.1 配置表若未貼上、8.2 Card movement 量測值）會留空白或 N/A，產生後直接在 Excel 補上。'),
       h('div', { class: 'row wrap' },
@@ -69,6 +71,6 @@ AR.views.report = async (p) => {
           let blob; try { blob = await AR.pkg.exportZip(p); } finally { busy.close(); }
           await AR.shareOrDownload(blob, `${AR.safeName(p.name)}_專案檔.zip`);
         } }, '📤 分享專案檔（存到 OneDrive App）') : null)),
-    groupPanels,
+    testPanels,
     settings);
 };

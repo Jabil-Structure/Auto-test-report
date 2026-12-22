@@ -610,7 +610,7 @@ AR.save = (() => {
  *   id, name, schema, createdAt, updatedAt,
  *   info: { projectName, codeName, phase, sku, engineer, technician, approval,
  *           testDate, reportDate, revision, lab, labAddress },      // 基本資料（報告英文）
- *   groups: [{ id, name }],                                 // 報告大項（共用一組測試前/後照片的測項群組）
+ *   groups: [{ id, name }],                                 // 測項群組：只用於時間軸依軸向交錯排列（regroupByAxis），與照片對應無關
  *   tests: [{ id, libKey, kind:'vib'|'shock', name, sheet, groupId,
  *             purpose, spec, profile, level, equipment, tools,  // 報告文字與表格（英文，可刪改）
  *             subitems: [{ id, axis, dir, name, en, short, setup }] }],
@@ -627,7 +627,7 @@ AR.save = (() => {
  *            // 照片寬度縮放成 s，中心放在 (0.5+tx, 高/2+ty)，再以中心順時針轉 rot 度。
  *            // 框（regions[].rect 與 regionOverrides）一律記在基準照片的比例座標上；
  *            // 沒有對齊資料的照片，比例座標直接套用（與舊版相同）。
- *   assignments: { [groupId]: { before, after, include: { [key]: bool } } },
+ *   assignments: { [testId]: { before, after, include: { [key]: bool } } },  // 每個測項（報告一個工作表）各自的測試前／後照片
  *   verdicts: { [subitemId]: ''|'pass'|'defect'|'fail'|'skip' },
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
  *   issues: [{ id, no, subitemId, part, title, desc, severity, status, defectNo, checkItem,
@@ -778,6 +778,14 @@ AR.model = (() => {
     p.alignments = p.alignments || {};
     if (p.checkItems === undefined) p.checkItems = D.checkItems;
     p.config = p.config || { table: '', torque: '' };
+    // 測試前／後照片改成每個測項各自一組：舊資料存在報告大項（group id）底下，複製給大項裡的每個測項
+    p.assignments = p.assignments || {};
+    for (const g of p.groups || []) {
+      const ga = p.assignments[g.id];
+      if (!ga) continue;
+      for (const t of (p.tests || []).filter((x) => x.groupId === g.id)) if (!p.assignments[t.id]) p.assignments[t.id] = AR.clone(ga);
+      delete p.assignments[g.id];
+    }
     p.schema = SCHEMA;
     return p;
   }
@@ -871,21 +879,27 @@ AR.model = (() => {
   };
   const isOverridden = (p, region, photoId) => !!(p.regionOverrides[photoId] && p.regionOverrides[photoId][region.id]);
 
-  /** 報告大項建議的測試前／後節點 */
-  function suggestAssignment(p, groupId) {
-    const subIds = p.tests.filter((t) => t.groupId === groupId).flatMap((t) => t.subitems.map((s) => s.id));
-    const idx = subIds.map((id) => p.timeline.indexOf(id)).filter((i) => i >= 0);
-    if (!idx.length) return { before: null, after: null };
-    const first = Math.min(...idx), last = Math.max(...idx);
+  /** 測項建議的測試前／後節點：
+   *  測試前＝最一開始的測試前節點；
+   *  測試後＝這個測項有問題紀錄時，最早發生問題的分項做完後的第一個節點（issueId 記下依據的問題）；
+   *          沒有問題時，時間軸上全部分項做完後的第一個節點 */
+  function suggestAssignment(p, testId) {
+    if (!p.timeline.length) return { before: null, after: null, issueId: null };
     const ns = sortedNodes(p);
-    const before = [...ns].reverse().find((n) => nodePos(p, n) < first);
-    const after = ns.find((n) => nodePos(p, n) >= last);
-    return { before: before ? before.id : null, after: after ? after.id : null };
+    const before = [...ns].reverse().find((n) => nodePos(p, n) < 0);
+    const t = p.tests.find((x) => x.id === testId);
+    const subIds = new Set(t ? t.subitems.map((s) => s.id) : []);
+    const at = (i) => p.timeline.indexOf(i.subitemId);
+    const issue = p.issues.filter((i) => subIds.has(i.subitemId) && at(i) >= 0)
+      .sort((x, y) => at(x) - at(y) || (x.no || 0) - (y.no || 0))[0] || null;
+    const from = issue ? at(issue) : p.timeline.length - 1;
+    const after = ns.find((n) => nodePos(p, n) >= from);
+    return { before: before ? before.id : null, after: after ? after.id : null, issueId: issue ? issue.id : null };
   }
 
-  function assignment(p, groupId) {
-    const sug = suggestAssignment(p, groupId);
-    const a = p.assignments[groupId] || {};
+  function assignment(p, testId) {
+    const sug = suggestAssignment(p, testId);
+    const a = p.assignments[testId] || {};
     return {
       before: a.before !== undefined ? a.before : sug.before,
       after: a.after !== undefined ? a.after : sug.after,
@@ -895,20 +909,22 @@ AR.model = (() => {
   }
 
   /** 對應不合理時的提醒（只提醒，不阻止） */
-  function assignmentWarnings(p, groupId) {
+  function assignmentWarnings(p, testId) {
     const w = [];
-    const a = assignment(p, groupId);
-    const tests = p.tests.filter((t) => t.groupId === groupId);
-    if (!tests.length) return ['這個報告大項沒有任何測項。'];
+    const a = assignment(p, testId);
+    const tests = p.tests.filter((t) => t.id === testId);
+    if (!tests.length) return ['找不到這個測項。'];
     if (!a.before) w.push('尚未指定測試前照片。');
-    if (!a.after) w.push('尚未指定測試後照片（這個大項做完後還沒有拍照節點）。');
+    if (!a.after) w.push(a.suggested.issueId ? '尚未指定測試後照片（發生問題後還沒有拍一組照片）。' : '尚未指定測試後照片（全部測項做完後還沒有拍一組照片）。');
     if (a.before && a.after) {
       const pb = nodePos(p, p.nodes.find((n) => n.id === a.before) || {});
       const pa = nodePos(p, p.nodes.find((n) => n.id === a.after) || {});
       if (pa <= pb) w.push('測試後節點不晚於測試前節點，請確認。');
       const subIdx = tests.flatMap((t) => t.subitems).map((s) => p.timeline.indexOf(s.id));
-      if (pa < Math.max(...subIdx)) w.push('測試後節點之後還有這個大項的分項，照片可能不是全部做完後拍的。');
-      if (pb >= Math.min(...subIdx)) w.push('測試前節點在這個大項的第一個分項之後。');
+      // 依問題建議的測試後照片本來就在測項做完前，不提醒
+      const byIssue = a.suggested.issueId && a.after === a.suggested.after;
+      if (!byIssue && pa < Math.max(...subIdx)) w.push('測試後照片之後還有這個測項的分項，照片可能不是這個測項全部做完後拍的。');
+      if (pb >= Math.min(...subIdx)) w.push('測試前照片是在這個測項的第一個分項之後拍的。');
     }
     if (a.before && a.after) {
       const missing = enabledItems(p, ['angle']).filter((c) => !photosOf(p, a.before, c.id).length || !photosOf(p, a.after, c.id).length);
@@ -1520,8 +1536,7 @@ AR.report = (() => {
     cols.forEach((w, i) => (ws.getColumn(i + 1).width = w));
     const LAST = 12;                                  // L 欄
     const i = p.info;
-    const g = p.groups.find((x) => x.id === t.groupId) || p.groups[0];
-    const a = M.assignment(p, g.id);
+    const a = M.assignment(p, t.id);
     const inc = (key) => a.include[key] !== false;
     const subs = M.orderedSubitems(p, t);
     const status = M.testStatus(p, t);
@@ -2214,7 +2229,7 @@ AR.views.home = async () => {
         h('input', { type: 'checkbox', checked: sel.has(t.key), onchange: (e) => (e.target.checked ? sel.add(t.key) : sel.delete(t.key)) }),
         `${t.name}（${t.kind === 'vib' ? 'X／Y／Z 三軸' : '六個面'}）`)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => (merge = e.target.checked) }),
-        '勾選的測項交錯一起做（同一軸的震動與衝擊一起做），共用一組測試前與測試後照片'),
+        '勾選的測項交錯一起做（時間軸上同一軸的震動與衝擊排在一起）'),
       h('div', { class: 'row end' }, h('button', { class: 'btn primary', onclick: async () => {
         const M = AR.model;
         const p = M.newProject(name || '新測試案');
@@ -2273,7 +2288,7 @@ AR.views.home = async () => {
 
 
 /* ===== 81-ui-setup.js ===== */
-/* 81-ui-setup.js — 基本資料、報告大項、測項與報告文字、報告共用表格、拍照清單 */
+/* 81-ui-setup.js — 基本資料、測項與報告文字、報告共用表格、拍照清單 */
 'use strict';
 
 AR.views.setup = async (p) => {
@@ -2292,24 +2307,10 @@ AR.views.setup = async (p) => {
     h('div', { class: 'grid2' }, D.infoFields.map((f) => h('label', null, f.label,
       h('input', { type: f.type || 'text', value: p.info[f.key] || '', oninput: (e) => { p.info[f.key] = e.target.value; save(); } })))));
 
-  const groupOpts = p.groups.map((g) => ({ value: g.id, label: g.name }));
-  const groups = h('section', { class: 'panel' },
-    h('h2', null, '報告大項'),
-    h('p', { class: 'muted' }, '交錯一起做的測項放在同一個大項，共用一組測試前與全部做完後的測試後照片；沒有合併做的測項各自一個大項。'),
-    p.groups.map((g) => h('div', { class: 'row' },
-      h('input', { value: g.name, oninput: (e) => { g.name = e.target.value; save(); } }),
-      h('span', { class: 'muted small nowrap' }, `${p.tests.filter((t) => t.groupId === g.id).length} 個測項`),
-      p.groups.length > 1 && h('button', { class: 'btn ghost small danger', onclick: async () => {
-        if (p.tests.some((t) => t.groupId === g.id)) return AR.alert('請先把這個大項裡的測項移到其他大項。');
-        p.groups = p.groups.filter((x) => x !== g); delete p.assignments[g.id]; rerender();
-      } }, '刪除'))),
-    h('button', { class: 'btn small', onclick: async () => { p.groups.push({ id: AR.uid('g_'), name: `報告大項 ${p.groups.length + 1}` }); rerender(); } }, '＋ 新增報告大項'));
-
   const testCard = (t) => h('div', { class: 'card' },
     h('div', { class: 'row wrap' },
       h('label', { class: 'grow' }, '測項名稱（報告標題，英文）', h('input', { value: t.name, oninput: (e) => { t.name = e.target.value; save(); } })),
       h('label', null, '工作表名稱', h('input', { value: t.sheet || '', maxlength: 31, style: 'width:11em', oninput: (e) => { t.sheet = e.target.value; save(); } })),
-      h('label', null, '報告大項', AR.select(groupOpts, t.groupId, (v) => { t.groupId = v; rerender(); })),
       h('button', { class: 'btn ghost small danger', onclick: async () => {
         if (!await AR.confirm(`刪除測項「${t.name}」？已拍的照片會保留。`)) return;
         M.removeTest(p, t.id); rerender();
@@ -2338,7 +2339,7 @@ AR.views.setup = async (p) => {
     h('div', { class: 'row wrap' },
       AR.select(D.testLibrary.map((t) => ({ value: t.key, label: `${t.name}（${t.kind === 'vib' ? '三軸' : '六面'}）` })), addKey, (v) => (addKey = v)),
       h('button', { class: 'btn', onclick: async () => { M.addTest(p, addKey); rerender(); } }, '＋ 加入測項'),
-      h('button', { class: 'btn ghost', onclick: async () => { if (await AR.confirm('依軸向重新排列時間軸？（同一大項的測項，同一軸放在一起）')) { M.regroupByAxis(p); rerender(); } } }, '依軸向重排時間軸')));
+      h('button', { class: 'btn ghost', onclick: async () => { if (await AR.confirm('依軸向重新排列時間軸？（交錯一起做的測項，同一軸的震動與衝擊放在一起）')) { M.regroupByAxis(p); rerender(); } } }, '依軸向重排時間軸')));
 
   const shared = h('section', { class: 'panel' },
     h('h2', null, '報告共用內容（每個測項頁都會用到）'),
@@ -2397,7 +2398,7 @@ AR.views.setup = async (p) => {
         rerender(); AR.toast('已套用機種清單');
       } }, '套用機種清單')));
 
-  return h('div', { class: 'page' }, info, groups, tests, shared, checklist);
+  return h('div', { class: 'page' }, info, tests, shared, checklist);
 };
 
 
@@ -3101,7 +3102,7 @@ AR.views.responses = async (p) => {
 
 
 /* ===== 87-ui-report.js ===== */
-/* 87-ui-report.js — 出報告前：指定每個報告大項的測試前／後照片、勾選要放的照片、報告設定，產生 Excel */
+/* 87-ui-report.js — 出報告前：指定每個測項的測試前／後照片、勾選要放的照片、報告設定，產生 Excel */
 'use strict';
 
 AR.views.report = async (p) => {
@@ -3109,18 +3110,20 @@ AR.views.report = async (p) => {
   const rerender = () => { AR.save(); AR.render(); };
   const nodeOpts = [{ value: '', label: '（不指定）' }, ...M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) }))];
 
-  const groupPanels = p.groups.filter((g) => p.tests.some((t) => t.groupId === g.id)).map((g) => {
-    const a = M.assignment(p, g.id);
-    const st = (p.assignments[g.id] = p.assignments[g.id] || {});
-    const warns = M.assignmentWarnings(p, g.id);
+  const testPanels = p.tests.map((t) => {
+    const a = M.assignment(p, t.id);
+    const st = (p.assignments[t.id] = p.assignments[t.id] || {});
+    const warns = M.assignmentWarnings(p, t.id);
     const inc = (key) => a.include[key] !== false;
     const setInc = (key, v) => { st.include = st.include || {}; st.include[key] = v; AR.save(); };
     const has = (itemId) => (a.before && M.photosOf(p, a.before, itemId).length) || (a.after && M.photosOf(p, a.after, itemId).length);
     const chk = (key, label, avail) => h('label', { class: 'check' + (avail ? '' : ' dim') }, h('input', { type: 'checkbox', checked: inc(key), onchange: (e) => setInc(key, e.target.checked) }), label + (avail ? '' : '（無照片）'));
-    const sugTag = (k) => (a[k] === a.suggested[k] ? h('span', { class: 'tag ok' }, '系統建議') : h('span', { class: 'tag' }, '手動指定'));
+    const sugIssue = a.suggested.issueId && p.issues.find((i) => i.id === a.suggested.issueId);
+    const sugTag = (k) => (a[k] === a.suggested[k]
+      ? h('span', { class: 'tag ok' }, k === 'after' && sugIssue ? `系統建議（依問題 ${M.issueTag(sugIssue)}）` : '系統建議')
+      : h('span', { class: 'tag' }, '手動指定'));
     return h('section', { class: 'panel' },
-      h('h2', null, g.name),
-      h('div', { class: 'muted small' }, '包含：' + p.tests.filter((t) => t.groupId === g.id).map((t) => t.name).join('、')),
+      h('h2', null, t.name),
       h('div', { class: 'grid2' },
         h('label', null, h('span', null, '測試前照片（報告 4.3 Pictures） ', sugTag('before')), AR.select(nodeOpts, a.before || '', (v) => { st.before = v || null; rerender(); })),
         h('label', null, h('span', null, '測試後照片（報告 8.3 Post-check record） ', sugTag('after')), AR.select(nodeOpts, a.after || '', (v) => { st.after = v || null; rerender(); }))),
@@ -3152,7 +3155,7 @@ AR.views.report = async (p) => {
   return h('div', { class: 'page' },
     h('section', { class: 'panel' },
       h('h2', null, '產生報告'),
-      h('p', { class: 'muted' }, '依公司報告格式產生：Cover、Summary、每個測項一頁（1. Purposes ~ 8. Testing Detail Results）、Issue Lists、每個問題一頁。系統已依時間軸預填每個報告大項的測試前／後照片，請確認或改選。沒選進報告的照片仍完整留存。'),
+      h('p', { class: 'muted' }, '依公司報告格式產生：Cover、Summary、每個測項一頁（1. Purposes ~ 8. Testing Detail Results）、Issue Lists、每個問題一頁。每個測項各自選測試前／後照片，系統預填：測試前＝最一開始的測試前照片；測試後＝全部測項做完後拍的那組，這個測項有問題紀錄時改用最早發生問題的分項做完後拍的那組。要調整就各自改選。沒選進報告的照片仍完整留存。'),
       undecided ? h('p', { class: 'warn-text' }, `⚠ 還有 ${undecided} 個分項未判定。`) : null,
       h('p', { class: 'muted small' }, '系統內沒有的資料（4.1 配置表若未貼上、8.2 Card movement 量測值）會留空白或 N/A，產生後直接在 Excel 補上。'),
       h('div', { class: 'row wrap' },
@@ -3172,7 +3175,7 @@ AR.views.report = async (p) => {
           let blob; try { blob = await AR.pkg.exportZip(p); } finally { busy.close(); }
           await AR.shareOrDownload(blob, `${AR.safeName(p.name)}_專案檔.zip`);
         } }, '📤 分享專案檔（存到 OneDrive App）') : null)),
-    groupPanels,
+    testPanels,
     settings);
 };
 

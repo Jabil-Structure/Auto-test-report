@@ -223,11 +223,7 @@ AR.views.node = async (p, nodeId) => {
     h('div', { class: 'row wrap' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!onlyMissing, onchange: (e) => { AR.state.sub.onlyMissing = e.target.checked; rerender(); } }), '只顯示未拍'),
       h('button', { class: 'btn small', onclick: async () => { const fs = await AR.pickFiles({ multiple: true }); if (fs.length) { await AR.addPhotos(p, nodeId, 'unsorted', fs); rerender(); } } }, '整批上傳（先放未分類）'),
-      h('button', { class: 'btn small', onclick: async () => {
-        const busy = AR.busy('打包中…');
-        let blob; try { blob = await AR.pkg.exportZip(p); } finally { busy.close(); }
-        await AR.shareOrDownload(blob, `${AR.safeName(p.name)}_專案檔.zip`);
-      } }, '📤 存到 OneDrive（分享專案檔）'),
+      h('button', { class: 'btn small', onclick: () => AR.pkg.exportAndSave(p, 'share') }, '📤 存到 OneDrive（分享專案檔）'),
       h('button', { class: 'btn small', onclick: async () => { AR.state.issueDraft = { foundNodeId: nodeId, subitemId: n.after || '' }; AR.go('project', 'issues'); } }, '⚠ 在現場記錄問題'),
       n.after ? null : AR.accelButton(p)),
     unsorted.length ? h('section', { class: 'panel' }, h('h3', null, `未分類（${unsorted.length}）`), h('p', { class: 'muted small' }, '點照片選擇要歸到哪個項目。'),

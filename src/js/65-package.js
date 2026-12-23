@@ -7,13 +7,29 @@ AR.pkg = (() => {
   const M = AR.model;
   const extOf = (blob) => ({ 'image/png': 'png', 'image/gif': 'gif', 'image/bmp': 'bmp' }[blob.type] || 'jpg');
 
+  /** 瀏覽器錯誤 → 一行文字（有些錯誤只有 name 沒有 message） */
+  const errText = (e) => (e && (e.name && e.message ? `${e.name}: ${e.message}` : e.message || e.name)) || String(e);
+
+  /** 匯出失敗時，錯誤訊息帶上做到哪一步與照片量，方便判斷原因（例如手機記憶體不夠） */
   async function exportZip(p) {
+    const st = { step: '開始打包', photos: 0, bytes: 0 };
+    try { return await buildZip(p, st); }
+    catch (e) {
+      console.error(e);
+      const mb = (st.bytes / 1048576).toFixed(0);
+      throw new Error(`${st.step}時失敗（已讀取 ${st.photos}/${p.photos.length} 張照片，共 ${mb} MB）\n${errText(e)}`);
+    }
+  }
+
+  async function buildZip(p, st) {
     const zip = new JSZip();
     const files = {};
     const nodes = M.sortedNodes(p);
-    for (const ph of p.photos) {
+    for (const [i, ph] of p.photos.entries()) {
+      st.step = `讀取第 ${i + 1} 張照片`;
       const blob = await AR.store.getBlob(ph.blobId);
       if (!blob) continue;
+      st.photos++; st.bytes += blob.size;
       let path;
       if (ph.itemId === 'setup') {
         // 架設照：照片/架設照/{測項}_{分項}_{流水號}
@@ -36,8 +52,10 @@ AR.pkg = (() => {
       files[ph.blobId] = path;
       // 對正過的照片：原始照片放在「原始照片/」，資料夾結構與「照片/」相同
       if (ph.rectify) {
+        st.step = `讀取第 ${i + 1} 張照片的原始照片`;
         const orig = await AR.store.getBlob(ph.rectify.origBlobId);
         if (orig) {
+          st.bytes += orig.size;
           const op = path.replace(/^照片\//, '原始照片/').replace(/\.\w+$/, '.' + extOf(orig));
           zip.file(op, orig);
           files[ph.rectify.origBlobId] = op;
@@ -45,14 +63,30 @@ AR.pkg = (() => {
       }
     }
     for (const r of p.responses) {
+      st.step = '讀取響應圖';
       const blob = await AR.store.getBlob(r.blobId);
       if (!blob) continue;
+      st.bytes += blob.size;
       const path = `響應圖/${AR.safeName(r.name || r.id)}_${r.id.slice(-4)}.${extOf(blob)}`;
       zip.file(path, blob);
       files[r.blobId] = path;
     }
+    st.step = '寫入專案資料';
     zip.file('project.json', JSON.stringify({ format: 'autoreport-project', version: 1, project: p, files }, null, 1));
-    return zip.generateAsync({ type: 'blob' });
+    st.step = '壓縮成 zip';
+    return await zip.generateAsync({ type: 'blob' });
+  }
+
+  /** 按鈕用：打包後下載（how='download'）或叫出分享選單（how='share'）；失敗時跳出錯誤原因 */
+  async function exportAndSave(p, how) {
+    const busy = AR.busy('打包中…');
+    let blob;
+    try { blob = await exportZip(p); }
+    catch (e) { AR.alert('匯出專案檔失敗：' + e.message); return; }
+    finally { busy.close(); }
+    const name = `${AR.safeName(p.name)}_專案檔.zip`;
+    try { if (how === 'share') await AR.shareOrDownload(blob, name); else AR.download(blob, name); }
+    catch (e) { console.error(e); AR.alert('專案檔已打包好，但存檔失敗：' + errText(e)); }
   }
 
   /** 匯入：同一個測試案（id 相同）會合併；否則新增 */
@@ -79,5 +113,5 @@ AR.pkg = (() => {
     return { project: incoming, merged: false, added: incoming.photos.length };
   }
 
-  return { exportZip, importZip };
+  return { exportZip, exportAndSave, importZip };
 })();

@@ -4,7 +4,7 @@
 AR.views.responses = async (p) => {
   const rerender = () => { AR.save(); AR.render(); };
   const testOpts = [{ value: '', label: '（未指定測項）' }, ...p.tests.map((t) => ({ value: t.id, label: t.name }))];
-  const accelOpts = [{ value: '', label: '（不是加速規響應）' }, ...p.regions.filter((r) => r.accel).map((r) => ({ value: r.id, label: `加速規：${r.name}` }))];
+  const accelOpts = [{ value: '', label: '（不是加速規響應）' }, ...AR.model.accelList(p).map((a) => ({ value: a.id, label: `加速規：${a.name}` }))];
 
   const importDocx = async () => {
     const files = await AR.pickFiles({ accept: '.docx', multiple: true });

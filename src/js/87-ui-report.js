@@ -27,7 +27,7 @@ AR.views.report = async (p) => {
       warns.length ? h('ul', { class: 'warns' }, warns.map((w) => h('li', null, '⚠ ' + w))) : h('p', { class: 'ok-text' }, '✓ 對應看起來合理'),
       h('details', null, h('summary', null, '要放進報告的照片'),
         h('h4', null, '母圖（System views）'), h('div', { class: 'checks' }, M.enabledItems(p, ['angle']).map((c) => chk('item:' + c.id, c.name, has(c.id)))),
-        h('h4', null, '裁切特寫'), h('div', { class: 'checks' }, p.regions.filter((r) => !r.accel).map((r) => chk('region:' + r.id, r.name, has(r.angleId)))),
+        h('h4', null, '裁切特寫'), h('div', { class: 'checks' }, p.regions.filter((r) => !r.accelId).map((r) => chk('region:' + r.id, r.name, has(r.angleId)))),
         h('h4', null, '零件'), h('div', { class: 'checks' }, M.enabledItems(p, ['part']).map((c) => chk('item:' + c.id, c.name, has(c.id))))));
   });
 

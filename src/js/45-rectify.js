@@ -147,7 +147,7 @@ AR.rectify = (() => {
   /** 同一個清單項目已對正過的另一張照片（基準照片優先）：新照片預設沿用它的四個角、長寬比、旋轉 */
   function sibling(p, ph) {
     if (ph.itemId === 'setup' || ph.itemId === 'unsorted') return null;
-    const same = p.photos.filter((x) => x !== ph && x.itemId === ph.itemId && x.rectify);
+    const same = p.photos.filter((x) => x !== ph && x.itemId === ph.itemId && x.rectify && (ph.itemId !== 'accel' || x.accelId === ph.accelId));
     const ref = AR.model.alignRef(p, ph.itemId);
     return same.find((x) => ref && x.id === ref.id) || same[0] || null;
   }
@@ -325,7 +325,7 @@ AR.rectify = (() => {
       if (!(await confirmImpact(p, ph, '取消對正，回到原始照片？'))) return;
       await remove(p, ph); finish(true);
     }
-    const title = ph.itemId === 'setup' ? `架設照｜${M.subLabel(p, ph.subitemId)}` : `${M.itemName(p, ph.itemId)}｜${M.nodeLabel(p, ph.nodeId)}`;
+    const title = M.photoLabel(p, ph);
     const body = h('div', null,
       h('p', { class: 'muted small', style: 'margin-top:0' }, '拖動四個圓點，對準機箱外框的四個角。原始照片會保留，之後可以重新調整或取消對正。'),
       stage,

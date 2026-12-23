@@ -172,13 +172,22 @@ AR.demo = (() => {
       for (const s of t.subitems) await addPhoto(p, null, 'setup', await drawSetup(s.setup || s.en, s.axis !== 'Z'), { subitemId: s.id });
     }
     // 母圖裁切框（在測試前節點畫好，其他節點自動套用）
-    const R = (angleId, name, x, y, w, h, accel = false) => { const r = { id: AR.uid('r_'), angleId, name, rect: { x, y, w, h }, accel, baseNodeId: n0.id }; p.regions.push(r); return r; };
+    // 加速規清單：兩顆量測用（在 ③ 標位置）＋控制加速規；測試開始前每顆拍一張特寫（全部測項共用），正弦震動另外重拍一顆
+    onProgress('產生示範加速規照');
+    const A = (name, opt) => { const a = M.newAccel(name, opt); p.accels.push(a); return a; };
+    const aFan = A('Fan bracket'), aFront = A('Front panel'), aCtl = A('Control - Dual', { control: true, note: 'Front Left / Rear Right' });
+    await addPhoto(p, null, 'accel', await drawPart('ACC-1 Fan bracket', 1), { accelId: aFan.id, testId: '' });
+    await addPhoto(p, null, 'accel', await drawPart('ACC-2 Front panel', 1), { accelId: aFront.id, testId: '' });
+    await addPhoto(p, null, 'accel', await drawPart('ACC-2 re-mounted (Sine)', 1), { accelId: aFront.id, testId: sn.id });
+    await addPhoto(p, null, 'accel', await drawPart('Control @Front Left', 1), { accelId: aCtl.id, testId: '' });
+    await addPhoto(p, null, 'accel', await drawPart('Control @Rear Right', 2), { accelId: aCtl.id, testId: '' });
+    const R = (angleId, name, x, y, w, h, accelId = '') => { const r = { id: AR.uid('r_'), angleId, name, rect: { x, y, w, h }, accelId, baseNodeId: n0.id }; p.regions.push(r); return r; };
     R('ang_open_top', 'CPU heatsink', 0.28, 0.33, 0.22, 0.30);
     R('ang_open_top', 'DIMM', 0.50, 0.28, 0.16, 0.42);
     R('ang_open_top', 'PSU', 0.68, 0.57, 0.22, 0.31);
     const regScrew = R('ang_open_top', 'Fan bracket screw (anti-loosening mark)', 0.73, 0.27, 0.12, 0.14);
-    const acc1 = R('ang_open_top', 'ACC-1 (fan bracket)', 0.78, 0.13, 0.09, 0.10, true);
-    R('ang_closed_front', 'ACC-2 (front panel)', 0.10, 0.18, 0.09, 0.10, true);
+    R('ang_open_top', 'ACC-1 (fan bracket)', 0.78, 0.13, 0.09, 0.10, aFan.id);
+    R('ang_closed_front', 'ACC-2 (front panel)', 0.10, 0.18, 0.09, 0.10, aFront.id);
 
     // 問題：-X（Rear）衝擊後發現風扇支架螺絲防鬆標記錯位，之後沒有惡化
     const phBefore = M.primaryPhoto(p, n0.id, 'ang_open_top'), phAfter = M.primaryPhoto(p, nX.id, 'ang_open_top');
@@ -196,7 +205,7 @@ AR.demo = (() => {
     for (const t of [rv, sq, sn]) {
       for (const s of t.subitems) await addResponse(p, await drawResponse(`${t.name} ${s.short}`, t.kind, seed++), `image${seed}.png`, { testId: t.id, subitemId: s.id });
     }
-    await addResponse(p, await drawResponse('ACC-1 response', 'shock', 99), 'acc1.png', { testId: sq.id, accelId: acc1.id });
+    await addResponse(p, await drawResponse('ACC-1 response', 'shock', 99), 'acc1.png', { testId: sq.id, accelId: aFan.id });
     p.config.torque = 'MB, HDD BP | 6\nTop cover | 6\nScrew of HSK | 9.2';
     await AR.store.putProject(p);
     return p;

@@ -1,4 +1,4 @@
-/* 81-ui-setup.js — 基本資料、測項與報告文字、報告共用表格、拍照清單 */
+/* 81-ui-setup.js — 基本資料、測項與報告文字、報告共用表格、加速規清單、拍照清單 */
 'use strict';
 
 AR.views.setup = async (p) => {
@@ -74,6 +74,38 @@ AR.views.setup = async (p) => {
       p.checklist = p.checklist.filter((x) => x !== c); rerender();
     } }, '刪除'));
 
+  // ---- 加速規清單（報告 7.1 每顆一列） ----
+  const accs = M.accelList(p);
+  const nCtl = accs.filter((a) => a.control).length;
+  const accRow = (a) => {
+    const n = p.photos.filter((x) => x.itemId === 'accel' && x.accelId === a.id).length;
+    const rg = p.regions.find((x) => x.accelId === a.id);
+    return h('div', { class: 'row wrap' },
+      h('input', { class: 'grow', value: a.name, placeholder: '位置名稱（英文，例如 MB-CPU）', oninput: (e) => { a.name = e.target.value; save(); } }),
+      h('input', { value: a.note || '', placeholder: '備註（例如 at DFM slot #12）', oninput: (e) => { a.note = e.target.value; save(); } }),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!a.control, onchange: (e) => { a.control = e.target.checked; rerender(); } }), '控制'),
+      h('span', { class: 'muted small nowrap' }, `${n} 張照片｜${rg ? '已在 ③ 標位置' : '未標位置'}`),
+      h('button', { class: 'btn ghost small danger', onclick: async () => {
+        if (!await AR.confirm(`刪除加速規「${a.name}」？` + (n ? `它的 ${n} 張照片會移到「測試前」的未分類。` : ''))) return;
+        const first = M.sortedNodes(p)[0];
+        p.photos.forEach((x) => { if (x.itemId === 'accel' && x.accelId === a.id) { x.itemId = 'unsorted'; x.nodeId = first.id; delete x.accelId; delete x.testId; } });
+        p.regions.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
+        p.responses.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
+        p.accels = p.accels.filter((x) => x !== a); rerender();
+      } }, '刪除'));
+  };
+  const addAccel = async (control) => {
+    const name = await AR.prompt(control ? '控制加速規名稱（例如 Control - Dual）' : '加速規位置名稱（英文，例如 MB-CPU）', control ? 'Control - Dual' : '');
+    if (name) { p.accels.push(M.newAccel(name, { control })); rerender(); }
+  };
+  const accelSec = h('section', { class: 'panel' },
+    h('h2', null, `加速規（${accs.length} 顆` + (nCtl ? `，其中控制 ${nCtl} 顆` : '') + '）'),
+    h('p', { class: 'muted' }, '一顆一列，所有測項共用這份清單。名稱是報告 7.1 的列標題（英文位置，例如 MB-CPU、Riser cage、Chassis Front）；震動台／治具上的控制加速規勾「控制」，報告排在最後。照片在「② 時間軸與拍照」按「📍 加速規照」拍；在 ③ 把框指定給加速規，報告會在大圖上用紅色橢圓標出位置。'),
+    accs.length ? accs.map(accRow) : h('p', { class: 'muted small' }, '還沒有加速規。'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn small', onclick: async () => addAccel(false) }, '＋ 新增加速規'),
+      h('button', { class: 'btn small', onclick: async () => addAccel(true) }, '＋ 新增控制加速規')));
+
   const checklist = h('section', { class: 'panel' },
     h('h2', null, '拍照清單'),
     h('p', { class: 'muted' }, '取消勾選的項目不會出現在拍照畫面。每個項目都可以放多張照片。零件名稱會直接當成報告 4.3／8.3 的小標題，建議用英文；裁切框若與零件同名，會放在同一個小標題下。'),
@@ -88,10 +120,11 @@ AR.views.setup = async (p) => {
         const lists = (await AR.store.getSetting('checklists')) || {};
         lists[name] = {
           parts: M.items(p, ['part']).map((c) => ({ name: c.name, enabled: c.enabled })),
-          regions: p.regions.map((r) => ({ angleId: r.angleId, name: r.name, rect: r.rect, accel: r.accel })),
+          regions: p.regions.map((r) => ({ angleId: r.angleId, name: r.name, rect: r.rect, accelName: ((p.accels || []).find((a) => a.id === r.accelId) || {}).name || '' })),
+          accels: M.accelList(p).map((a) => ({ name: a.name, note: a.note || '', control: !!a.control })),
           checkItems: p.checkItems, config: { ...p.config },
         };
-        await AR.store.putSetting('checklists', lists); AR.toast('已存成機種清單（含裁切框、檢查項目、配置表）');
+        await AR.store.putSetting('checklists', lists); AR.toast('已存成機種清單（含裁切框、加速規、檢查項目、配置表）');
       } }, '存成機種清單'),
       h('button', { class: 'btn small ghost', onclick: async () => {
         const lists = (await AR.store.getSetting('checklists')) || {};
@@ -102,11 +135,20 @@ AR.views.setup = async (p) => {
         const have = new Set(M.items(p, ['part']).map((c) => c.name));
         L.parts.forEach((x) => { if (!have.has(x.name)) p.checklist.splice(p.checklist.findIndex((c) => c.kind === 'unsorted'), 0, { id: AR.uid('c_'), name: x.name, kind: 'part', enabled: x.enabled }); });
         const base = M.sortedNodes(p)[0].id;
-        (L.regions || []).forEach((r) => { if (!p.regions.some((x) => x.angleId === r.angleId && x.name === r.name)) p.regions.push({ ...r, id: AR.uid('r_'), baseNodeId: base }); });
+        // 加速規：名稱相同的沿用，沒有的新增（舊版機種清單沒有加速規清單，用勾了加速規的框名稱）
+        const accByName = (nm) => p.accels.find((a) => a.name.trim().toLowerCase() === String(nm).trim().toLowerCase());
+        const wantAcc = L.accels || (L.regions || []).filter((r) => r.accel).map((r) => ({ name: r.name, note: '', control: false }));
+        wantAcc.forEach((a) => { if (!accByName(a.name)) p.accels.push(M.newAccel(a.name, { note: a.note || '', control: !!a.control })); });
+        (L.regions || []).forEach((r) => {
+          if (p.regions.some((x) => x.angleId === r.angleId && x.name === r.name)) return;
+          const accName = r.accelName || (r.accel ? r.name : '');
+          const acc = accName && accByName(accName);
+          p.regions.push({ angleId: r.angleId, name: r.name, rect: r.rect, id: AR.uid('r_'), baseNodeId: base, accelId: acc ? acc.id : '' });
+        });
         if (L.checkItems) p.checkItems = L.checkItems;
         if (L.config) { if (!p.config.table) p.config.table = L.config.table || ''; if (!p.config.torque) p.config.torque = L.config.torque || ''; }
         rerender(); AR.toast('已套用機種清單');
       } }, '套用機種清單')));
 
-  return h('div', { class: 'page' }, info, tests, shared, checklist);
+  return h('div', { class: 'page' }, info, tests, shared, accelSec, checklist);
 };

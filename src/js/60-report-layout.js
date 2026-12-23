@@ -397,7 +397,7 @@ AR.report = (() => {
       const comp = (nm) => { const k = keyOf(nm); if (!byName.has(k)) byName.set(k, { title: nm, shots: [] }); return byName.get(k); };
       M.enabledItems(p, ['part']).forEach((c) => comp(c.name));
       for (const rg of p.regions) {
-        if (rg.accel || !inc('region:' + rg.id)) continue;
+        if (rg.accelId || !inc('region:' + rg.id)) continue;
         const ph = M.primaryPhoto(p, nodeId, rg.angleId);
         if (!ph) continue;
         comp(rg.name).shots.push({ caption: `${rg.name} - ${M.itemNameEn(p, rg.angleId)}`, pic: () => photoPic(ctx, ph, M.regionRect(p, rg, ph.id), MAX_SIDE.grid) });
@@ -521,20 +521,31 @@ AR.report = (() => {
     heading('7. Accelerometer Setup and Responses');
     subhead('7.1 Accelerometer Setup & Responses');
     put(ws, r, 2, 'Face/Axial', HEAD); put(ws, r, 3, 'Accelerometer Setup', HEAD, r, 8); put(ws, r, 9, 'Response', HEAD, r, LAST); r++;
-    const accels = p.regions.filter((rg) => rg.accel);
+    // 每顆加速規一列（控制加速規排最後）：
+    //   ③ 有框指定給它 → 測試前母圖用紅色橢圓標出位置，箭頭指向特寫（有加速規照就用照片，沒有就從母圖裁切）
+    //   加速規照：這個測項另外拍的優先，沒拍用全部測項共用的；第一張當特寫，其餘往下排
+    const accels = M.accelList(p);
     const accelNode = a.before || (M.sortedNodes(p)[0] || {}).id;
-    for (const rg of accels) {
-      const ph = M.primaryPhoto(p, accelNode, rg.angleId) || p.photos.find((x) => x.itemId === rg.angleId);
-      const left = ph ? [async () => {
-        const key = `accel|${rg.id}|${ph.id}`;
+    for (const acc of accels) {
+      const rg = p.regions.find((x) => x.accelId === acc.id);
+      const shots = M.accelPhotosFor(p, acc.id, t.id).filter((x) => x.w && x.h);
+      const ov = rg && (M.primaryPhoto(p, accelNode, rg.angleId) || p.photos.find((x) => x.itemId === rg.angleId && x.nodeId));
+      const close = ov ? shots[0] : null;
+      const left = [];
+      if (ov) left.push(async () => {
+        const rect = M.regionRect(p, rg, ov.id);
+        const key = `accel|${rg.id}|${ov.id}|${close ? close.id : 'crop'}|${[rect.x, rect.y, rect.w, rect.h, rect.rot || 0].map((v) => v.toFixed(4)).join(',')}`;
         if (ctx.cache.has(key)) return ctx.cache.get(key);
-        const pic = await AR.img.withImage(ph.blobId, (im) => AR.img.accelComposite(im, [M.regionRect(p, rg, ph.id)]));
+        const pic = await AR.img.withImage(ov.blobId, (im) => (close
+          ? AR.img.withImage(close.blobId, (cl) => AR.img.accelComposite(im, [rect], 900, [cl]))
+          : AR.img.accelComposite(im, [rect])));
         const out = { id: wb.addImage({ base64: pic.base64, extension: 'jpeg' }), w: pic.w, h: pic.h };
         ctx.cache.set(key, out);
         return out;
-      }] : [];
-      const resp = p.responses.filter((x) => x.include !== false && x.accelId === rg.id && (!x.testId || x.testId === t.id)).map((x) => () => responsePic(ctx, x));
-      await setupRow(rg.name, left, resp);
+      });
+      shots.filter((x) => x !== close).forEach((x) => left.push(() => photoPic(ctx, x, null, MAX_SIDE.wide)));
+      const resp = p.responses.filter((x) => x.include !== false && x.accelId === acc.id && (!x.testId || x.testId === t.id)).map((x) => () => responsePic(ctx, x));
+      await setupRow(acc.note ? `${acc.name}\n(${acc.note})` : acc.name, left, resp);
     }
     const others = p.responses.filter((x) => x.include !== false && x.testId === t.id && !x.subitemId && !x.accelId);
     for (let k = 0; k < others.length; k += 2) {

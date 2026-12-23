@@ -19,6 +19,11 @@ AR.pkg = (() => {
         // 架設照：照片/架設照/{測項}_{分項}_{流水號}
         const k = M.setupPhotos(p, ph.subitemId).indexOf(ph) + 1;
         path = `照片/架設照/${AR.safeName(M.subLabel(p, ph.subitemId))}_${k}.${extOf(blob)}`;
+      } else if (ph.itemId === 'accel') {
+        // 加速規照：照片/加速規/{共用｜測項}/{加速規}_{流水號}
+        const a = (p.accels || []).find((x) => x.id === ph.accelId), t = p.tests.find((x) => x.id === ph.testId);
+        const k = M.accelPhotos(p, ph.accelId, ph.testId || '').indexOf(ph) + 1;
+        path = `照片/加速規/${t ? AR.safeName(t.name) : '全部測項共用'}/${AR.safeName(a ? a.name : 'unknown')}_${k}.${extOf(blob)}`;
       } else {
         const ni = nodes.findIndex((n) => n.id === ph.nodeId) + 1;
         const n = nodes[ni - 1];

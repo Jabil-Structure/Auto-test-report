@@ -88,8 +88,9 @@ AR.img = (() => {
     return out;
   }
 
-  /** 加速規標示圖（仿過往報告）：左邊整張大圖用紅色橢圓圈出加速規，紅色箭頭指向右邊的特寫 */
-  function accelComposite(im, rects, maxH = 900) {
+  /** 加速規標示圖（仿過往報告）：左邊整張大圖用紅色橢圓圈出加速規，紅色箭頭指向右邊的特寫。
+   *  closeups[i]：第 i 個框改用這張另外拍的特寫（decode 的結果）；沒有就從大圖裁切 */
+  function accelComposite(im, rects, maxH = 900, closeups = []) {
     const scale = Math.min(1, maxH / im.naturalHeight);
     const W = Math.round(im.naturalWidth * scale), H = Math.round(im.naturalHeight * scale);
     const gap = Math.round(W * 0.16);
@@ -107,11 +108,12 @@ AR.img = (() => {
     rects.forEach((r, i) => {
       const bx = r.x * W, by = r.y * H, bw = r.w * W, bh = r.h * H;
       // 特寫
-      const sw = r.w * im.naturalWidth, sh = r.h * im.naturalHeight;
+      const cl = closeups[i];
+      const sw = cl ? cl.naturalWidth : r.w * im.naturalWidth, sh = cl ? cl.naturalHeight : r.h * im.naturalHeight;
       const s = Math.min((closeW - 10) / sw, (slotH * 0.9 - 10) / sh);
       const dw = sw * s, dh = sh * s;
       const dx = W + gap + (closeW - dw) / 2, dy = i * slotH + (slotH - dh) / 2;
-      drawCrop(g, im, r, dx, dy, dw, dh);
+      if (cl) g.drawImage(cl.src, dx, dy, dw, dh); else drawCrop(g, im, r, dx, dy, dw, dh);
       g.strokeStyle = '#ff0000';
       g.lineWidth = Math.max(2, lw / 2);
       g.strokeRect(dx, dy, dw, dh);

@@ -1,4 +1,4 @@
-/* 82-ui-timeline.js — 分項時間軸、拍照節點、現場拍照歸位、各分項架設照 */
+/* 82-ui-timeline.js — 分項時間軸、拍照節點、現場拍照歸位、各分項架設照、加速規照 */
 'use strict';
 
 AR.TEST_COLORS = ['#2563eb', '#d97706', '#059669', '#7c3aed', '#db2777', '#0891b2'];
@@ -23,13 +23,16 @@ AR.photoViewer = async (p, ph, onChange) => {
   const url = await AR.blobUrl(ph.blobId);
   const isSetup = ph.itemId === 'setup';
   const done = () => { AR.save(); m.close(); onChange && onChange(); };
-  const where = isSetup
+  const where = ph.itemId === 'accel'
+    ? h('div', { class: 'grid2' },
+      h('label', null, '哪一顆加速規', AR.select(M.accelList(p).map((a) => ({ value: a.id, label: a.name })), ph.accelId, (v) => { ph.accelId = v; done(); })),
+      h('label', null, '給哪個測項', AR.select([{ value: '', label: '全部測項共用' }, ...p.tests.map((t) => ({ value: t.id, label: `只給 ${t.name}` }))], ph.testId || '', (v) => { ph.testId = v; done(); })))
+    : isSetup
     ? h('label', null, '所屬分項（報告 6.1 Testing Setup）', AR.select(p.timeline.map((sid) => ({ value: sid, label: M.subLabel(p, sid) })), ph.subitemId, (v) => { ph.subitemId = v; done(); }))
     : h('div', { class: 'grid2' },
       h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { M.forgetAlignment(p, ph); ph.itemId = v; done(); })),
       h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { M.forgetAlignment(p, ph); ph.nodeId = v; done(); })));
-  const title = isSetup ? `架設照｜${M.subLabel(p, ph.subitemId)}` : `${M.itemName(p, ph.itemId)}｜${M.nodeLabel(p, ph.nodeId)}`;
-  const m = AR.modal(title, h('div', null,
+  const m = AR.modal(M.photoLabel(p, ph), h('div', null,
     h('img', { class: 'big', src: url }),
     ph.w ? null : h('p', { class: 'warn-text' }, '這張照片格式無法在瀏覽器顯示（可能是 HEIC），建議手機相機改用「最相容」格式。'),
     ph.w ? h('div', { class: 'row wrap' },
@@ -73,6 +76,53 @@ AR.setupPhotoModal = (p, subId) => {
         h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
   };
   draw();
+};
+
+/** 加速規照（報告 7.1）：逐顆拍。預設拍給全部測項共用（測試開始前拍一次）；
+ *  某個測項重新黏貼或位置不同時，切換成「只給」那個測項另外拍，那個測項的報告改用它，沒拍的加速規仍用共用照片。 */
+AR.accelPhotoModal = (p, testId = '') => {
+  const M = AR.model;
+  const box = h('div');
+  const m = AR.modal('📍 加速規照（報告 7.1）', box, { wide: true });
+  let tid = testId;
+  const redraw = () => { draw(); AR.render(); };
+  const draw = async () => {
+    const accs = M.accelList(p);
+    const row = async (a) => {
+      const own = M.accelPhotos(p, a.id, tid), shared = M.accelPhotos(p, a.id, '');
+      const status = own.length ? `${own.length} 張`
+        : tid ? (shared.length ? `沒拍，報告用共用照片（${shared.length} 張）` : '沒拍，共用照片也還沒拍') : '未拍';
+      const add = async (opt) => { const fs = await AR.pickFiles(opt); if (fs.length) { await AR.addPhotos(p, null, 'accel', fs, { accelId: a.id, testId: tid }); redraw(); } };
+      return h('div', { class: 'item' + (own.length ? ' done' : '') },
+        h('div', { class: 'item-head' },
+          h('b', null, (own.length ? '✅ ' : '⬜ ') + a.name, a.control ? h('span', { class: 'tag' }, '控制') : null),
+          h('span', { class: 'muted small' }, status)),
+        a.note ? h('div', { class: 'muted small' }, a.note) : null,
+        own.length ? h('div', { class: 'thumbs' }, await Promise.all(own.map((ph) => AR.thumb(p, ph, redraw)))) : null,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onclick: async () => add({ capture: 'environment' }) }, '📷 拍照'),
+          h('button', { class: 'btn', onclick: async () => add({ multiple: true }) }, '🖼 選照片')));
+    };
+    box.replaceChildren(
+      h('label', null, '這組照片給', AR.select([{ value: '', label: '全部測項共用（測試開始前拍）' }, ...p.tests.map((t) => ({ value: t.id, label: `只給「${t.name}」` }))], tid, (v) => { tid = v; draw(); })),
+      h('p', { class: 'muted small' }, tid
+        ? '這裡拍的照片只放進這個測項的報告 7.1；這裡沒拍的加速規，報告用共用照片。'
+        : '共用照片會放進每個測項的報告 7.1。某個測項重新黏貼或位置不同時，上面改選「只給」那個測項再另外拍。'),
+      accs.length ? h('div', null, await Promise.all(accs.map(row))) : h('p', { class: 'warn-text' }, '還沒有加速規，可以在下面直接新增，或到「① 基本資料與測項」整理清單。'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', onclick: async () => { const n = await AR.prompt('加速規位置名稱（英文，例如 MB-CPU）'); if (n) { p.accels.push(M.newAccel(n)); AR.save(); redraw(); } } }, '＋ 新增加速規'),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
+  };
+  draw();
+};
+
+/** 「📍 加速規照」按鈕：顯示共用照片已拍幾顆 */
+AR.accelButton = (p) => {
+  const accs = AR.model.accelList(p);
+  const done = accs.filter((a) => AR.model.accelPhotos(p, a.id, '').length).length;
+  return h('button', { class: 'btn' + (accs.length && done === accs.length ? '' : ' primary'), onclick: async () => AR.accelPhotoModal(p) },
+    accs.length ? `📍 加速規照 ${done}/${accs.length}` : '📍 加速規照');
 };
 
 AR.views.timeline = async (p) => {
@@ -128,6 +178,10 @@ AR.views.timeline = async (p) => {
       h('h2', null, '分項時間軸'),
       h('p', { class: 'muted' }, '依實際執行順序排列（可用 ↑↓ 調整）。在任何分項後面都可以拍一組照片；前一組的測試後照片就是下一個分項的測試前照片。每一組都會完整留存，供之後回頭找問題是哪個階段產生的。每個分項另有「架設照」，放進報告 6.1。'),
       p.timeline.length ? null : h('p', { class: 'warn-text' }, '還沒有測項，請到「基本資料與測項」加入。'),
+      h('div', { class: 'row wrap' }, AR.accelButton(p),
+        h('span', { class: 'muted small' }, M.accelList(p).length
+          ? `加速規 ${M.accelList(p).length} 顆：測試開始前每顆拍一次（全部測項共用）；個別測項重新黏貼時可另外拍。`
+          : '還沒有加速規清單：按左邊按鈕直接新增，或到「① 基本資料與測項」整理。')),
       h('div', { class: 'legend' }, p.tests.map((t) => h('span', null, h('span', { class: 'dot', style: { background: color(t) } }), t.name))),
       h('div', { class: 'timeline' }, rows)));
 };
@@ -174,7 +228,8 @@ AR.views.node = async (p, nodeId) => {
         let blob; try { blob = await AR.pkg.exportZip(p); } finally { busy.close(); }
         await AR.shareOrDownload(blob, `${AR.safeName(p.name)}_專案檔.zip`);
       } }, '📤 存到 OneDrive（分享專案檔）'),
-      h('button', { class: 'btn small', onclick: async () => { AR.state.issueDraft = { foundNodeId: nodeId, subitemId: n.after || '' }; AR.go('project', 'issues'); } }, '⚠ 在現場記錄問題')),
+      h('button', { class: 'btn small', onclick: async () => { AR.state.issueDraft = { foundNodeId: nodeId, subitemId: n.after || '' }; AR.go('project', 'issues'); } }, '⚠ 在現場記錄問題'),
+      n.after ? null : AR.accelButton(p)),
     unsorted.length ? h('section', { class: 'panel' }, h('h3', null, `未分類（${unsorted.length}）`), h('p', { class: 'muted small' }, '點照片選擇要歸到哪個項目。'),
       h('div', { class: 'thumbs' }, await Promise.all(unsorted.map((ph) => AR.thumb(p, ph, rerender))))) : null,
     h('h3', null, '固定母圖角度'),

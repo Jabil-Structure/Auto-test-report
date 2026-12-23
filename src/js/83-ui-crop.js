@@ -30,7 +30,7 @@ AR.views.crop = async (p) => {
 
   const head = h('section', { class: 'panel' },
     h('h2', null, '母圖框選裁切'),
-    h('p', { class: 'muted' }, '在基準照片上畫框，每個框就是一個零件的特寫；勾選「加速規」的框會在報告中以紅框加箭頭標示。其他節點同角度的照片先按「對齊到基準照片」，把照片拖到和半透明的基準照片重疊，框就會自動對上；個別零件位置不同時，再直接拖曳那個框微調（只改那一張）。原始照片不會被修改。'),
+    h('p', { class: 'muted' }, '在基準照片上畫框，每個框就是一個零件的特寫；框若指定為某顆加速規，報告 7.1 會在這張大圖上用紅色橢圓標出位置，箭頭指向那顆加速規的特寫照片。其他節點同角度的照片先按「對齊到基準照片」，把照片拖到和半透明的基準照片重疊，框就會自動對上；個別零件位置不同時，再直接拖曳那個框微調（只改那一張）。原始照片不會被修改。'),
     h('div', { class: 'grid2' },
       h('label', null, '角度（母圖）', AR.select(angles.map((a) => ({ value: a.id, label: `${a.name}（${p.regions.filter((r) => r.angleId === a.id).length} 框）` })), S.angleId, (v) => { S.angleId = v; S.sel = null; S.align = false; rerender(); })),
       h('label', null, '拍照節點', AR.select(nodeList.map((n) => ({ value: n.id, label: M.nodeLabel(p, n) + (ref && ref.nodeId === n.id ? '（基準）' : '') })), S.nodeId, (v) => { S.nodeId = v; S.align = false; rerender(); })),
@@ -78,7 +78,7 @@ AR.views.crop = async (p) => {
   const boxEls = new Map();
   const place = (el, r) => Object.assign(el.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' });
   regions.forEach((r) => {
-    const el = h('div', { class: 'rbox' + (r.accel ? ' accel' : '') + (S.sel === r.id ? ' sel' : '') + (M.isOverridden(p, r, ph.id) ? ' over' : ''), 'data-id': r.id },
+    const el = h('div', { class: 'rbox' + (r.accelId ? ' accel' : '') + (S.sel === r.id ? ' sel' : '') + (M.isOverridden(p, r, ph.id) ? ' over' : ''), 'data-id': r.id },
       // 框在照片右半邊時，名稱改成靠框的右緣往左長，避免超出照片、把手機版面撐寬
       h('span', { class: 'rlabel' + (getRect(r).x + getRect(r).w / 2 > 0.5 ? ' right' : '') }, r.name), S.sel === r.id ? h('span', { class: 'handle' }) : null);
     place(el, getRect(r));
@@ -89,7 +89,7 @@ AR.views.crop = async (p) => {
   // ---- 特寫預覽（對齊時即時更新） ----
   const previews = h('div', { class: 'thumbs' });
   const drawPreviews = () => previews.replaceChildren(...regions.map((r) => h('div', { class: 'pv' + (S.sel === r.id ? ' sel' : ''), onclick: async () => { if (!S.align) { S.sel = r.id; AR.render(); } } },
-    AR.img.cropThumb(url, M.regionRect(p, r, ph.id), ph, { width: 130 }), h('div', { class: 'small' }, (r.accel ? '🔴 ' : '') + r.name))));
+    AR.img.cropThumb(url, M.regionRect(p, r, ph.id), ph, { width: 130 }), h('div', { class: 'small' }, (r.accelId ? '🔴 ' : '') + r.name))));
   drawPreviews();
 
   // ---- 對齊 ----
@@ -184,7 +184,9 @@ AR.views.crop = async (p) => {
       if (d.rect.w < 0.01 || d.rect.h < 0.01) { d.el.remove(); return; }
       const name = await AR.prompt('這個框是哪個零件？', '');
       if (!name) { d.el.remove(); return; }
-      const r = { id: AR.uid('r_'), angleId: S.angleId, name, rect: d.rect, accel: /加速規|acc/i.test(name), baseNodeId: S.nodeId };
+      // 名稱和清單裡某顆還沒標位置的加速規相同 → 直接指定給它
+      const acc = M.accelList(p).find((a) => a.name.trim().toLowerCase() === name.trim().toLowerCase() && !p.regions.some((x) => x.accelId === a.id));
+      const r = { id: AR.uid('r_'), angleId: S.angleId, name, rect: d.rect, accelId: acc ? acc.id : '', baseNodeId: S.nodeId };
       p.regions.push(r); S.sel = r.id; S.draw = false;
     } else setRect(d.r, d.rect);
     rerender();
@@ -201,7 +203,15 @@ AR.views.crop = async (p) => {
   const selPanel = sel ? h('div', { class: 'card' },
     h('div', { class: 'row wrap' },
       h('input', { class: 'grow', value: sel.name, oninput: (e) => { sel.name = e.target.value; AR.save(); } }),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sel.accel, onchange: (e) => { sel.accel = e.target.checked; rerender(); } }), '加速規')),
+      h('label', null, '加速規位置', AR.select([
+        { value: '', label: '（不是加速規）' },
+        ...M.accelList(p).map((a) => ({ value: a.id, label: `加速規：${a.name}` + (p.regions.some((x) => x !== sel && x.accelId === a.id) ? '（已在別的框）' : '') })),
+        { value: '__new', label: '＋ 新增一顆加速規（用框的名稱）' }], sel.accelId || '', async (v) => {
+        if (v === '__new') { const a = M.newAccel(sel.name); p.accels.push(a); v = a.id; }
+        // 一顆加速規只標在一個框：其他框改成不是
+        if (v) p.regions.forEach((x) => { if (x !== sel && x.accelId === v) x.accelId = ''; });
+        sel.accelId = v; rerender();
+      }))),
     h('div', { class: 'muted small' }, editsBase(sel) ? '這是母框所在的照片：拖曳會改母框，所有未微調的照片跟著變。'
       : M.isOverridden(p, sel, ph.id) ? '這張照片已個別微調。' : '目前套用母框位置；拖曳只會改這一張。'),
     h('div', { class: 'row wrap' },

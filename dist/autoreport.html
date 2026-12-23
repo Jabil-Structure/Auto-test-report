@@ -626,7 +626,9 @@ AR.save = (() => {
  *   photos: [{ id, nodeId, itemId, blobId, w, h, takenAt, by, note }],
  *            // 架設照（報告 6.1）：nodeId=null, itemId='setup', subitemId
  *            // 對正過的照片多一個 rectify：{ origBlobId, origW, origH, q, ratio, rot }，blobId/w/h 是對正後的圖（見 45-rectify.js）
- *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accel, baseNodeId }],  // 母圖裁切框（比例座標 0~1）
+ *            // 加速規照（報告 7.1）：nodeId=null, itemId='accel', accelId, testId（''＝全部測項共用；有值＝只給那個測項）
+ *   accels: [{ id, name, note, control }],                  // 加速規清單：name＝報告 7.1 列標題（英文位置），control＝控制加速規（排在最後）
+ *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accelId, baseNodeId }],  // 母圖裁切框（比例座標 0~1）；accelId＝這個框標的是哪顆加速規（報告 7.1 紅色橢圓）
  *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框（基準照片座標）
  *   alignRefs: { [angleId]: photoId },                      // 每個角度的對齊基準照片（第一次對齊時固定下來）
  *   alignments: { [photoId]: { tx, ty, s, rot } },          // 照片對齊到基準照片的位置（見 alignedRect）
@@ -639,7 +641,7 @@ AR.save = (() => {
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
  *   issues: [{ id, no, subitemId, part, title, desc, severity, status, defectNo, checkItem,
  *              rootCause, suggestion, solution, verifyResult, foundNodeId, refs:[{photoId, regionId}] }],
- *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelId, caption, include }],
+ *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelId, caption, include }],  // accelId＝accels[].id
  *   checkItems: '每行一項，## 開頭為分組',                    // 報告 8.1 檢查清單（全案共用）
  *   config: { table, torque },                              // 報告 4.1、4.2（從 Excel 貼上的表格文字）
  * }
@@ -661,10 +663,11 @@ AR.model = (() => {
         ...D.parts.map((n) => ({ id: AR.uid('c_'), name: n, kind: 'part', enabled: true })),
         { id: 'unsorted', name: '未分類（整批上傳）', kind: 'unsorted', enabled: true },
       ],
-      photos: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
+      photos: [], accels: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
       checkItems: D.checkItems, config: { table: '', torque: '' },
     };
   }
+  const newAccel = (name, { note = '', control = false } = {}) => ({ id: AR.uid('a_'), name, note, control });
 
   const libOf = (key) => D.testLibrary.find((t) => t.key === key);
 
@@ -707,6 +710,8 @@ AR.model = (() => {
     // 被刪分項的架設照：保留，移到「測試前」節點的未分類
     const first = sortedNodes(p)[0];
     p.photos.forEach((ph) => { if (ph.itemId === 'setup' && ids.has(ph.subitemId)) { ph.itemId = 'unsorted'; ph.nodeId = first.id; delete ph.subitemId; } });
+    // 只給這個測項的加速規照：保留，移到「測試前」節點的未分類
+    p.photos.forEach((ph) => { if (ph.itemId === 'accel' && ph.testId === testId) { ph.itemId = 'unsorted'; ph.nodeId = first.id; delete ph.accelId; delete ph.testId; } });
     p.responses.forEach((r) => { if (r.testId === testId) { r.testId = ''; r.subitemId = ''; } });
     ids.forEach((id) => { delete p.verdicts[id]; delete p.subNotes[id]; });
   }
@@ -779,7 +784,24 @@ AR.model = (() => {
       for (const k of ['status', 'defectNo', 'checkItem', 'rootCause', 'suggestion', 'solution', 'verifyResult']) if (iss[k] === undefined) iss[k] = '';
       iss.refs = iss.refs || [];
     }
-    for (const r of p.responses || []) if (r.accelId === undefined) r.accelId = '';
+    // 加速規清單：舊資料只有勾了「加速規」的裁切框，每個框轉成一顆加速規（id 由框的 id 推得，兩台裝置各自升級後合併不會重複）
+    p.accels = p.accels || [];
+    for (const r of p.regions || []) {
+      if (r.accel && !r.accelId) {
+        const id = 'a_' + r.id;
+        if (!p.accels.some((a) => a.id === id)) p.accels.push({ id, name: r.name, note: '', control: false });
+        r.accelId = id;
+      }
+      delete r.accel;
+      if (r.accelId === undefined) r.accelId = '';
+    }
+    for (const r of p.responses || []) {
+      if (r.accelId === undefined) r.accelId = '';
+      if (r.accelId && !p.accels.some((a) => a.id === r.accelId)) {   // 舊資料的 accelId 是裁切框 id
+        const rg = (p.regions || []).find((x) => x.id === r.accelId);
+        r.accelId = rg ? rg.accelId : '';
+      }
+    }
     p.subNotes = p.subNotes || {};
     p.alignRefs = p.alignRefs || {};
     p.alignments = p.alignments || {};
@@ -827,13 +849,31 @@ AR.model = (() => {
 
   const items = (p, kinds = ['angle', 'part']) => p.checklist.filter((c) => kinds.includes(c.kind));
   const enabledItems = (p, kinds) => items(p, kinds).filter((c) => c.enabled);
-  const itemName = (p, id) => (p.checklist.find((c) => c.id === id) || {}).name || (id === 'setup' ? '架設照' : '（已刪除）');
+  const itemName = (p, id) => (p.checklist.find((c) => c.id === id) || {}).name || (id === 'setup' ? '架設照' : id === 'accel' ? '加速規照' : '（已刪除）');
   /** 報告用名稱：角度用英文名稱，其他用清單名稱 */
   const itemNameEn = (p, id) => { const c = p.checklist.find((x) => x.id === id); return c ? (c.en || c.name) : ''; };
 
   const photosOf = (p, nodeId, itemId) => p.photos.filter((ph) => ph.nodeId === nodeId && ph.itemId === itemId);
   const primaryPhoto = (p, nodeId, angleId) => photosOf(p, nodeId, angleId)[0] || null;
   const setupPhotos = (p, subId) => p.photos.filter((ph) => ph.itemId === 'setup' && ph.subitemId === subId);
+
+  /* ---------- 加速規 ---------- */
+
+  /** 加速規清單（報告 7.1 順序）：量測用的在前、控制加速規在後，其餘維持新增順序 */
+  const accelList = (p) => [...(p.accels || []).filter((a) => !a.control), ...(p.accels || []).filter((a) => a.control)];
+  /** 某顆加速規的照片。testId=''：全部測項共用的；有值：只給那個測項的 */
+  const accelPhotos = (p, accelId, testId = '') => p.photos.filter((ph) => ph.itemId === 'accel' && ph.accelId === accelId && (ph.testId || '') === (testId || ''));
+  /** 報告某個測項要用的加速規照片：這個測項另外拍了就用它的，沒拍用共用的 */
+  const accelPhotosFor = (p, accelId, testId) => { const own = accelPhotos(p, accelId, testId); return own.length ? own : accelPhotos(p, accelId, ''); };
+  /** 照片的中文說明（照片檢視、對正畫面的標題） */
+  const photoLabel = (p, ph) => {
+    if (ph.itemId === 'setup') return `架設照｜${subLabel(p, ph.subitemId)}`;
+    if (ph.itemId === 'accel') {
+      const a = (p.accels || []).find((x) => x.id === ph.accelId), t = p.tests.find((x) => x.id === ph.testId);
+      return `加速規照｜${a ? a.name : '（已刪除的加速規）'}｜${t ? '只給 ' + t.name : '全部測項共用'}`;
+    }
+    return `${itemName(p, ph.itemId)}｜${nodeLabel(p, ph.nodeId)}`;
+  };
 
   /* ---------- 對齊（同角度照片對齊到基準照片） ---------- */
 
@@ -998,6 +1038,7 @@ AR.model = (() => {
     unionBy(local.regions, incoming.regions);
     unionBy(local.issues, incoming.issues);
     unionBy(local.responses, incoming.responses);
+    unionBy(local.accels, incoming.accels);
     for (const [ph, ov] of Object.entries(incoming.regionOverrides || {})) local.regionOverrides[ph] = { ...ov, ...(local.regionOverrides[ph] || {}) };
     // 對齊：同一個角度的基準照片相同（或本機還沒有基準）才收對方的對齊資料，本機已有的不覆蓋
     for (const [angleId, refId] of Object.entries(incoming.alignRefs || {})) {
@@ -1021,7 +1062,7 @@ AR.model = (() => {
     photosOf, primaryPhoto, setupPhotos, regionRect, regionRefRect, isOverridden, alignRef, alignmentOf, alignedRect, forgetAlignment,
     suggestAssignment, assignment, assignmentWarnings,
     issuesOf, verdictWarning, verdictEn, testStatus, testProgress, renumberIssues, issueTag, parseTable, parseCheckItems,
-    history, merge,
+    history, merge, newAccel, accelList, accelPhotos, accelPhotosFor, photoLabel,
   };
 })();
 
@@ -1117,8 +1158,9 @@ AR.img = (() => {
     return out;
   }
 
-  /** 加速規標示圖（仿過往報告）：左邊整張大圖用紅色橢圓圈出加速規，紅色箭頭指向右邊的特寫 */
-  function accelComposite(im, rects, maxH = 900) {
+  /** 加速規標示圖（仿過往報告）：左邊整張大圖用紅色橢圓圈出加速規，紅色箭頭指向右邊的特寫。
+   *  closeups[i]：第 i 個框改用這張另外拍的特寫（decode 的結果）；沒有就從大圖裁切 */
+  function accelComposite(im, rects, maxH = 900, closeups = []) {
     const scale = Math.min(1, maxH / im.naturalHeight);
     const W = Math.round(im.naturalWidth * scale), H = Math.round(im.naturalHeight * scale);
     const gap = Math.round(W * 0.16);
@@ -1136,11 +1178,12 @@ AR.img = (() => {
     rects.forEach((r, i) => {
       const bx = r.x * W, by = r.y * H, bw = r.w * W, bh = r.h * H;
       // 特寫
-      const sw = r.w * im.naturalWidth, sh = r.h * im.naturalHeight;
+      const cl = closeups[i];
+      const sw = cl ? cl.naturalWidth : r.w * im.naturalWidth, sh = cl ? cl.naturalHeight : r.h * im.naturalHeight;
       const s = Math.min((closeW - 10) / sw, (slotH * 0.9 - 10) / sh);
       const dw = sw * s, dh = sh * s;
       const dx = W + gap + (closeW - dw) / 2, dy = i * slotH + (slotH - dh) / 2;
-      drawCrop(g, im, r, dx, dy, dw, dh);
+      if (cl) g.drawImage(cl.src, dx, dy, dw, dh); else drawCrop(g, im, r, dx, dy, dw, dh);
       g.strokeStyle = '#ff0000';
       g.lineWidth = Math.max(2, lw / 2);
       g.strokeRect(dx, dy, dw, dh);
@@ -1354,7 +1397,7 @@ AR.rectify = (() => {
   /** 同一個清單項目已對正過的另一張照片（基準照片優先）：新照片預設沿用它的四個角、長寬比、旋轉 */
   function sibling(p, ph) {
     if (ph.itemId === 'setup' || ph.itemId === 'unsorted') return null;
-    const same = p.photos.filter((x) => x !== ph && x.itemId === ph.itemId && x.rectify);
+    const same = p.photos.filter((x) => x !== ph && x.itemId === ph.itemId && x.rectify && (ph.itemId !== 'accel' || x.accelId === ph.accelId));
     const ref = AR.model.alignRef(p, ph.itemId);
     return same.find((x) => ref && x.id === ref.id) || same[0] || null;
   }
@@ -1532,7 +1575,7 @@ AR.rectify = (() => {
       if (!(await confirmImpact(p, ph, '取消對正，回到原始照片？'))) return;
       await remove(p, ph); finish(true);
     }
-    const title = ph.itemId === 'setup' ? `架設照｜${M.subLabel(p, ph.subitemId)}` : `${M.itemName(p, ph.itemId)}｜${M.nodeLabel(p, ph.nodeId)}`;
+    const title = M.photoLabel(p, ph);
     const body = h('div', null,
       h('p', { class: 'muted small', style: 'margin-top:0' }, '拖動四個圓點，對準機箱外框的四個角。原始照片會保留，之後可以重新調整或取消對正。'),
       stage,
@@ -2014,7 +2057,7 @@ AR.report = (() => {
       const comp = (nm) => { const k = keyOf(nm); if (!byName.has(k)) byName.set(k, { title: nm, shots: [] }); return byName.get(k); };
       M.enabledItems(p, ['part']).forEach((c) => comp(c.name));
       for (const rg of p.regions) {
-        if (rg.accel || !inc('region:' + rg.id)) continue;
+        if (rg.accelId || !inc('region:' + rg.id)) continue;
         const ph = M.primaryPhoto(p, nodeId, rg.angleId);
         if (!ph) continue;
         comp(rg.name).shots.push({ caption: `${rg.name} - ${M.itemNameEn(p, rg.angleId)}`, pic: () => photoPic(ctx, ph, M.regionRect(p, rg, ph.id), MAX_SIDE.grid) });
@@ -2138,20 +2181,31 @@ AR.report = (() => {
     heading('7. Accelerometer Setup and Responses');
     subhead('7.1 Accelerometer Setup & Responses');
     put(ws, r, 2, 'Face/Axial', HEAD); put(ws, r, 3, 'Accelerometer Setup', HEAD, r, 8); put(ws, r, 9, 'Response', HEAD, r, LAST); r++;
-    const accels = p.regions.filter((rg) => rg.accel);
+    // 每顆加速規一列（控制加速規排最後）：
+    //   ③ 有框指定給它 → 測試前母圖用紅色橢圓標出位置，箭頭指向特寫（有加速規照就用照片，沒有就從母圖裁切）
+    //   加速規照：這個測項另外拍的優先，沒拍用全部測項共用的；第一張當特寫，其餘往下排
+    const accels = M.accelList(p);
     const accelNode = a.before || (M.sortedNodes(p)[0] || {}).id;
-    for (const rg of accels) {
-      const ph = M.primaryPhoto(p, accelNode, rg.angleId) || p.photos.find((x) => x.itemId === rg.angleId);
-      const left = ph ? [async () => {
-        const key = `accel|${rg.id}|${ph.id}`;
+    for (const acc of accels) {
+      const rg = p.regions.find((x) => x.accelId === acc.id);
+      const shots = M.accelPhotosFor(p, acc.id, t.id).filter((x) => x.w && x.h);
+      const ov = rg && (M.primaryPhoto(p, accelNode, rg.angleId) || p.photos.find((x) => x.itemId === rg.angleId && x.nodeId));
+      const close = ov ? shots[0] : null;
+      const left = [];
+      if (ov) left.push(async () => {
+        const rect = M.regionRect(p, rg, ov.id);
+        const key = `accel|${rg.id}|${ov.id}|${close ? close.id : 'crop'}|${[rect.x, rect.y, rect.w, rect.h, rect.rot || 0].map((v) => v.toFixed(4)).join(',')}`;
         if (ctx.cache.has(key)) return ctx.cache.get(key);
-        const pic = await AR.img.withImage(ph.blobId, (im) => AR.img.accelComposite(im, [M.regionRect(p, rg, ph.id)]));
+        const pic = await AR.img.withImage(ov.blobId, (im) => (close
+          ? AR.img.withImage(close.blobId, (cl) => AR.img.accelComposite(im, [rect], 900, [cl]))
+          : AR.img.accelComposite(im, [rect])));
         const out = { id: wb.addImage({ base64: pic.base64, extension: 'jpeg' }), w: pic.w, h: pic.h };
         ctx.cache.set(key, out);
         return out;
-      }] : [];
-      const resp = p.responses.filter((x) => x.include !== false && x.accelId === rg.id && (!x.testId || x.testId === t.id)).map((x) => () => responsePic(ctx, x));
-      await setupRow(rg.name, left, resp);
+      });
+      shots.filter((x) => x !== close).forEach((x) => left.push(() => photoPic(ctx, x, null, MAX_SIDE.wide)));
+      const resp = p.responses.filter((x) => x.include !== false && x.accelId === acc.id && (!x.testId || x.testId === t.id)).map((x) => () => responsePic(ctx, x));
+      await setupRow(acc.note ? `${acc.name}\n(${acc.note})` : acc.name, left, resp);
     }
     const others = p.responses.filter((x) => x.include !== false && x.testId === t.id && !x.subitemId && !x.accelId);
     for (let k = 0; k < others.length; k += 2) {
@@ -2322,6 +2376,11 @@ AR.pkg = (() => {
         // 架設照：照片/架設照/{測項}_{分項}_{流水號}
         const k = M.setupPhotos(p, ph.subitemId).indexOf(ph) + 1;
         path = `照片/架設照/${AR.safeName(M.subLabel(p, ph.subitemId))}_${k}.${extOf(blob)}`;
+      } else if (ph.itemId === 'accel') {
+        // 加速規照：照片/加速規/{共用｜測項}/{加速規}_{流水號}
+        const a = (p.accels || []).find((x) => x.id === ph.accelId), t = p.tests.find((x) => x.id === ph.testId);
+        const k = M.accelPhotos(p, ph.accelId, ph.testId || '').indexOf(ph) + 1;
+        path = `照片/加速規/${t ? AR.safeName(t.name) : '全部測項共用'}/${AR.safeName(a ? a.name : 'unknown')}_${k}.${extOf(blob)}`;
       } else {
         const ni = nodes.findIndex((n) => n.id === ph.nodeId) + 1;
         const n = nodes[ni - 1];
@@ -2556,13 +2615,22 @@ AR.demo = (() => {
       for (const s of t.subitems) await addPhoto(p, null, 'setup', await drawSetup(s.setup || s.en, s.axis !== 'Z'), { subitemId: s.id });
     }
     // 母圖裁切框（在測試前節點畫好，其他節點自動套用）
-    const R = (angleId, name, x, y, w, h, accel = false) => { const r = { id: AR.uid('r_'), angleId, name, rect: { x, y, w, h }, accel, baseNodeId: n0.id }; p.regions.push(r); return r; };
+    // 加速規清單：兩顆量測用（在 ③ 標位置）＋控制加速規；測試開始前每顆拍一張特寫（全部測項共用），正弦震動另外重拍一顆
+    onProgress('產生示範加速規照');
+    const A = (name, opt) => { const a = M.newAccel(name, opt); p.accels.push(a); return a; };
+    const aFan = A('Fan bracket'), aFront = A('Front panel'), aCtl = A('Control - Dual', { control: true, note: 'Front Left / Rear Right' });
+    await addPhoto(p, null, 'accel', await drawPart('ACC-1 Fan bracket', 1), { accelId: aFan.id, testId: '' });
+    await addPhoto(p, null, 'accel', await drawPart('ACC-2 Front panel', 1), { accelId: aFront.id, testId: '' });
+    await addPhoto(p, null, 'accel', await drawPart('ACC-2 re-mounted (Sine)', 1), { accelId: aFront.id, testId: sn.id });
+    await addPhoto(p, null, 'accel', await drawPart('Control @Front Left', 1), { accelId: aCtl.id, testId: '' });
+    await addPhoto(p, null, 'accel', await drawPart('Control @Rear Right', 2), { accelId: aCtl.id, testId: '' });
+    const R = (angleId, name, x, y, w, h, accelId = '') => { const r = { id: AR.uid('r_'), angleId, name, rect: { x, y, w, h }, accelId, baseNodeId: n0.id }; p.regions.push(r); return r; };
     R('ang_open_top', 'CPU heatsink', 0.28, 0.33, 0.22, 0.30);
     R('ang_open_top', 'DIMM', 0.50, 0.28, 0.16, 0.42);
     R('ang_open_top', 'PSU', 0.68, 0.57, 0.22, 0.31);
     const regScrew = R('ang_open_top', 'Fan bracket screw (anti-loosening mark)', 0.73, 0.27, 0.12, 0.14);
-    const acc1 = R('ang_open_top', 'ACC-1 (fan bracket)', 0.78, 0.13, 0.09, 0.10, true);
-    R('ang_closed_front', 'ACC-2 (front panel)', 0.10, 0.18, 0.09, 0.10, true);
+    R('ang_open_top', 'ACC-1 (fan bracket)', 0.78, 0.13, 0.09, 0.10, aFan.id);
+    R('ang_closed_front', 'ACC-2 (front panel)', 0.10, 0.18, 0.09, 0.10, aFront.id);
 
     // 問題：-X（Rear）衝擊後發現風扇支架螺絲防鬆標記錯位，之後沒有惡化
     const phBefore = M.primaryPhoto(p, n0.id, 'ang_open_top'), phAfter = M.primaryPhoto(p, nX.id, 'ang_open_top');
@@ -2580,7 +2648,7 @@ AR.demo = (() => {
     for (const t of [rv, sq, sn]) {
       for (const s of t.subitems) await addResponse(p, await drawResponse(`${t.name} ${s.short}`, t.kind, seed++), `image${seed}.png`, { testId: t.id, subitemId: s.id });
     }
-    await addResponse(p, await drawResponse('ACC-1 response', 'shock', 99), 'acc1.png', { testId: sq.id, accelId: acc1.id });
+    await addResponse(p, await drawResponse('ACC-1 response', 'shock', 99), 'acc1.png', { testId: sq.id, accelId: aFan.id });
     p.config.torque = 'MB, HDD BP | 6\nTop cover | 6\nScrew of HSK | 9.2';
     await AR.store.putProject(p);
     return p;
@@ -2672,7 +2740,7 @@ AR.views.home = async () => {
 
 
 /* ===== 81-ui-setup.js ===== */
-/* 81-ui-setup.js — 基本資料、測項與報告文字、報告共用表格、拍照清單 */
+/* 81-ui-setup.js — 基本資料、測項與報告文字、報告共用表格、加速規清單、拍照清單 */
 'use strict';
 
 AR.views.setup = async (p) => {
@@ -2748,6 +2816,38 @@ AR.views.setup = async (p) => {
       p.checklist = p.checklist.filter((x) => x !== c); rerender();
     } }, '刪除'));
 
+  // ---- 加速規清單（報告 7.1 每顆一列） ----
+  const accs = M.accelList(p);
+  const nCtl = accs.filter((a) => a.control).length;
+  const accRow = (a) => {
+    const n = p.photos.filter((x) => x.itemId === 'accel' && x.accelId === a.id).length;
+    const rg = p.regions.find((x) => x.accelId === a.id);
+    return h('div', { class: 'row wrap' },
+      h('input', { class: 'grow', value: a.name, placeholder: '位置名稱（英文，例如 MB-CPU）', oninput: (e) => { a.name = e.target.value; save(); } }),
+      h('input', { value: a.note || '', placeholder: '備註（例如 at DFM slot #12）', oninput: (e) => { a.note = e.target.value; save(); } }),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!a.control, onchange: (e) => { a.control = e.target.checked; rerender(); } }), '控制'),
+      h('span', { class: 'muted small nowrap' }, `${n} 張照片｜${rg ? '已在 ③ 標位置' : '未標位置'}`),
+      h('button', { class: 'btn ghost small danger', onclick: async () => {
+        if (!await AR.confirm(`刪除加速規「${a.name}」？` + (n ? `它的 ${n} 張照片會移到「測試前」的未分類。` : ''))) return;
+        const first = M.sortedNodes(p)[0];
+        p.photos.forEach((x) => { if (x.itemId === 'accel' && x.accelId === a.id) { x.itemId = 'unsorted'; x.nodeId = first.id; delete x.accelId; delete x.testId; } });
+        p.regions.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
+        p.responses.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
+        p.accels = p.accels.filter((x) => x !== a); rerender();
+      } }, '刪除'));
+  };
+  const addAccel = async (control) => {
+    const name = await AR.prompt(control ? '控制加速規名稱（例如 Control - Dual）' : '加速規位置名稱（英文，例如 MB-CPU）', control ? 'Control - Dual' : '');
+    if (name) { p.accels.push(M.newAccel(name, { control })); rerender(); }
+  };
+  const accelSec = h('section', { class: 'panel' },
+    h('h2', null, `加速規（${accs.length} 顆` + (nCtl ? `，其中控制 ${nCtl} 顆` : '') + '）'),
+    h('p', { class: 'muted' }, '一顆一列，所有測項共用這份清單。名稱是報告 7.1 的列標題（英文位置，例如 MB-CPU、Riser cage、Chassis Front）；震動台／治具上的控制加速規勾「控制」，報告排在最後。照片在「② 時間軸與拍照」按「📍 加速規照」拍；在 ③ 把框指定給加速規，報告會在大圖上用紅色橢圓標出位置。'),
+    accs.length ? accs.map(accRow) : h('p', { class: 'muted small' }, '還沒有加速規。'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn small', onclick: async () => addAccel(false) }, '＋ 新增加速規'),
+      h('button', { class: 'btn small', onclick: async () => addAccel(true) }, '＋ 新增控制加速規')));
+
   const checklist = h('section', { class: 'panel' },
     h('h2', null, '拍照清單'),
     h('p', { class: 'muted' }, '取消勾選的項目不會出現在拍照畫面。每個項目都可以放多張照片。零件名稱會直接當成報告 4.3／8.3 的小標題，建議用英文；裁切框若與零件同名，會放在同一個小標題下。'),
@@ -2762,10 +2862,11 @@ AR.views.setup = async (p) => {
         const lists = (await AR.store.getSetting('checklists')) || {};
         lists[name] = {
           parts: M.items(p, ['part']).map((c) => ({ name: c.name, enabled: c.enabled })),
-          regions: p.regions.map((r) => ({ angleId: r.angleId, name: r.name, rect: r.rect, accel: r.accel })),
+          regions: p.regions.map((r) => ({ angleId: r.angleId, name: r.name, rect: r.rect, accelName: ((p.accels || []).find((a) => a.id === r.accelId) || {}).name || '' })),
+          accels: M.accelList(p).map((a) => ({ name: a.name, note: a.note || '', control: !!a.control })),
           checkItems: p.checkItems, config: { ...p.config },
         };
-        await AR.store.putSetting('checklists', lists); AR.toast('已存成機種清單（含裁切框、檢查項目、配置表）');
+        await AR.store.putSetting('checklists', lists); AR.toast('已存成機種清單（含裁切框、加速規、檢查項目、配置表）');
       } }, '存成機種清單'),
       h('button', { class: 'btn small ghost', onclick: async () => {
         const lists = (await AR.store.getSetting('checklists')) || {};
@@ -2776,18 +2877,27 @@ AR.views.setup = async (p) => {
         const have = new Set(M.items(p, ['part']).map((c) => c.name));
         L.parts.forEach((x) => { if (!have.has(x.name)) p.checklist.splice(p.checklist.findIndex((c) => c.kind === 'unsorted'), 0, { id: AR.uid('c_'), name: x.name, kind: 'part', enabled: x.enabled }); });
         const base = M.sortedNodes(p)[0].id;
-        (L.regions || []).forEach((r) => { if (!p.regions.some((x) => x.angleId === r.angleId && x.name === r.name)) p.regions.push({ ...r, id: AR.uid('r_'), baseNodeId: base }); });
+        // 加速規：名稱相同的沿用，沒有的新增（舊版機種清單沒有加速規清單，用勾了加速規的框名稱）
+        const accByName = (nm) => p.accels.find((a) => a.name.trim().toLowerCase() === String(nm).trim().toLowerCase());
+        const wantAcc = L.accels || (L.regions || []).filter((r) => r.accel).map((r) => ({ name: r.name, note: '', control: false }));
+        wantAcc.forEach((a) => { if (!accByName(a.name)) p.accels.push(M.newAccel(a.name, { note: a.note || '', control: !!a.control })); });
+        (L.regions || []).forEach((r) => {
+          if (p.regions.some((x) => x.angleId === r.angleId && x.name === r.name)) return;
+          const accName = r.accelName || (r.accel ? r.name : '');
+          const acc = accName && accByName(accName);
+          p.regions.push({ angleId: r.angleId, name: r.name, rect: r.rect, id: AR.uid('r_'), baseNodeId: base, accelId: acc ? acc.id : '' });
+        });
         if (L.checkItems) p.checkItems = L.checkItems;
         if (L.config) { if (!p.config.table) p.config.table = L.config.table || ''; if (!p.config.torque) p.config.torque = L.config.torque || ''; }
         rerender(); AR.toast('已套用機種清單');
       } }, '套用機種清單')));
 
-  return h('div', { class: 'page' }, info, tests, shared, checklist);
+  return h('div', { class: 'page' }, info, tests, shared, accelSec, checklist);
 };
 
 
 /* ===== 82-ui-timeline.js ===== */
-/* 82-ui-timeline.js — 分項時間軸、拍照節點、現場拍照歸位、各分項架設照 */
+/* 82-ui-timeline.js — 分項時間軸、拍照節點、現場拍照歸位、各分項架設照、加速規照 */
 'use strict';
 
 AR.TEST_COLORS = ['#2563eb', '#d97706', '#059669', '#7c3aed', '#db2777', '#0891b2'];
@@ -2812,13 +2922,16 @@ AR.photoViewer = async (p, ph, onChange) => {
   const url = await AR.blobUrl(ph.blobId);
   const isSetup = ph.itemId === 'setup';
   const done = () => { AR.save(); m.close(); onChange && onChange(); };
-  const where = isSetup
+  const where = ph.itemId === 'accel'
+    ? h('div', { class: 'grid2' },
+      h('label', null, '哪一顆加速規', AR.select(M.accelList(p).map((a) => ({ value: a.id, label: a.name })), ph.accelId, (v) => { ph.accelId = v; done(); })),
+      h('label', null, '給哪個測項', AR.select([{ value: '', label: '全部測項共用' }, ...p.tests.map((t) => ({ value: t.id, label: `只給 ${t.name}` }))], ph.testId || '', (v) => { ph.testId = v; done(); })))
+    : isSetup
     ? h('label', null, '所屬分項（報告 6.1 Testing Setup）', AR.select(p.timeline.map((sid) => ({ value: sid, label: M.subLabel(p, sid) })), ph.subitemId, (v) => { ph.subitemId = v; done(); }))
     : h('div', { class: 'grid2' },
       h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { M.forgetAlignment(p, ph); ph.itemId = v; done(); })),
       h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { M.forgetAlignment(p, ph); ph.nodeId = v; done(); })));
-  const title = isSetup ? `架設照｜${M.subLabel(p, ph.subitemId)}` : `${M.itemName(p, ph.itemId)}｜${M.nodeLabel(p, ph.nodeId)}`;
-  const m = AR.modal(title, h('div', null,
+  const m = AR.modal(M.photoLabel(p, ph), h('div', null,
     h('img', { class: 'big', src: url }),
     ph.w ? null : h('p', { class: 'warn-text' }, '這張照片格式無法在瀏覽器顯示（可能是 HEIC），建議手機相機改用「最相容」格式。'),
     ph.w ? h('div', { class: 'row wrap' },
@@ -2862,6 +2975,53 @@ AR.setupPhotoModal = (p, subId) => {
         h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
   };
   draw();
+};
+
+/** 加速規照（報告 7.1）：逐顆拍。預設拍給全部測項共用（測試開始前拍一次）；
+ *  某個測項重新黏貼或位置不同時，切換成「只給」那個測項另外拍，那個測項的報告改用它，沒拍的加速規仍用共用照片。 */
+AR.accelPhotoModal = (p, testId = '') => {
+  const M = AR.model;
+  const box = h('div');
+  const m = AR.modal('📍 加速規照（報告 7.1）', box, { wide: true });
+  let tid = testId;
+  const redraw = () => { draw(); AR.render(); };
+  const draw = async () => {
+    const accs = M.accelList(p);
+    const row = async (a) => {
+      const own = M.accelPhotos(p, a.id, tid), shared = M.accelPhotos(p, a.id, '');
+      const status = own.length ? `${own.length} 張`
+        : tid ? (shared.length ? `沒拍，報告用共用照片（${shared.length} 張）` : '沒拍，共用照片也還沒拍') : '未拍';
+      const add = async (opt) => { const fs = await AR.pickFiles(opt); if (fs.length) { await AR.addPhotos(p, null, 'accel', fs, { accelId: a.id, testId: tid }); redraw(); } };
+      return h('div', { class: 'item' + (own.length ? ' done' : '') },
+        h('div', { class: 'item-head' },
+          h('b', null, (own.length ? '✅ ' : '⬜ ') + a.name, a.control ? h('span', { class: 'tag' }, '控制') : null),
+          h('span', { class: 'muted small' }, status)),
+        a.note ? h('div', { class: 'muted small' }, a.note) : null,
+        own.length ? h('div', { class: 'thumbs' }, await Promise.all(own.map((ph) => AR.thumb(p, ph, redraw)))) : null,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onclick: async () => add({ capture: 'environment' }) }, '📷 拍照'),
+          h('button', { class: 'btn', onclick: async () => add({ multiple: true }) }, '🖼 選照片')));
+    };
+    box.replaceChildren(
+      h('label', null, '這組照片給', AR.select([{ value: '', label: '全部測項共用（測試開始前拍）' }, ...p.tests.map((t) => ({ value: t.id, label: `只給「${t.name}」` }))], tid, (v) => { tid = v; draw(); })),
+      h('p', { class: 'muted small' }, tid
+        ? '這裡拍的照片只放進這個測項的報告 7.1；這裡沒拍的加速規，報告用共用照片。'
+        : '共用照片會放進每個測項的報告 7.1。某個測項重新黏貼或位置不同時，上面改選「只給」那個測項再另外拍。'),
+      accs.length ? h('div', null, await Promise.all(accs.map(row))) : h('p', { class: 'warn-text' }, '還沒有加速規，可以在下面直接新增，或到「① 基本資料與測項」整理清單。'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', onclick: async () => { const n = await AR.prompt('加速規位置名稱（英文，例如 MB-CPU）'); if (n) { p.accels.push(M.newAccel(n)); AR.save(); redraw(); } } }, '＋ 新增加速規'),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
+  };
+  draw();
+};
+
+/** 「📍 加速規照」按鈕：顯示共用照片已拍幾顆 */
+AR.accelButton = (p) => {
+  const accs = AR.model.accelList(p);
+  const done = accs.filter((a) => AR.model.accelPhotos(p, a.id, '').length).length;
+  return h('button', { class: 'btn' + (accs.length && done === accs.length ? '' : ' primary'), onclick: async () => AR.accelPhotoModal(p) },
+    accs.length ? `📍 加速規照 ${done}/${accs.length}` : '📍 加速規照');
 };
 
 AR.views.timeline = async (p) => {
@@ -2917,6 +3077,10 @@ AR.views.timeline = async (p) => {
       h('h2', null, '分項時間軸'),
       h('p', { class: 'muted' }, '依實際執行順序排列（可用 ↑↓ 調整）。在任何分項後面都可以拍一組照片；前一組的測試後照片就是下一個分項的測試前照片。每一組都會完整留存，供之後回頭找問題是哪個階段產生的。每個分項另有「架設照」，放進報告 6.1。'),
       p.timeline.length ? null : h('p', { class: 'warn-text' }, '還沒有測項，請到「基本資料與測項」加入。'),
+      h('div', { class: 'row wrap' }, AR.accelButton(p),
+        h('span', { class: 'muted small' }, M.accelList(p).length
+          ? `加速規 ${M.accelList(p).length} 顆：測試開始前每顆拍一次（全部測項共用）；個別測項重新黏貼時可另外拍。`
+          : '還沒有加速規清單：按左邊按鈕直接新增，或到「① 基本資料與測項」整理。')),
       h('div', { class: 'legend' }, p.tests.map((t) => h('span', null, h('span', { class: 'dot', style: { background: color(t) } }), t.name))),
       h('div', { class: 'timeline' }, rows)));
 };
@@ -2963,7 +3127,8 @@ AR.views.node = async (p, nodeId) => {
         let blob; try { blob = await AR.pkg.exportZip(p); } finally { busy.close(); }
         await AR.shareOrDownload(blob, `${AR.safeName(p.name)}_專案檔.zip`);
       } }, '📤 存到 OneDrive（分享專案檔）'),
-      h('button', { class: 'btn small', onclick: async () => { AR.state.issueDraft = { foundNodeId: nodeId, subitemId: n.after || '' }; AR.go('project', 'issues'); } }, '⚠ 在現場記錄問題')),
+      h('button', { class: 'btn small', onclick: async () => { AR.state.issueDraft = { foundNodeId: nodeId, subitemId: n.after || '' }; AR.go('project', 'issues'); } }, '⚠ 在現場記錄問題'),
+      n.after ? null : AR.accelButton(p)),
     unsorted.length ? h('section', { class: 'panel' }, h('h3', null, `未分類（${unsorted.length}）`), h('p', { class: 'muted small' }, '點照片選擇要歸到哪個項目。'),
       h('div', { class: 'thumbs' }, await Promise.all(unsorted.map((ph) => AR.thumb(p, ph, rerender))))) : null,
     h('h3', null, '固定母圖角度'),
@@ -3006,7 +3171,7 @@ AR.views.crop = async (p) => {
 
   const head = h('section', { class: 'panel' },
     h('h2', null, '母圖框選裁切'),
-    h('p', { class: 'muted' }, '在基準照片上畫框，每個框就是一個零件的特寫；勾選「加速規」的框會在報告中以紅框加箭頭標示。其他節點同角度的照片先按「對齊到基準照片」，把照片拖到和半透明的基準照片重疊，框就會自動對上；個別零件位置不同時，再直接拖曳那個框微調（只改那一張）。原始照片不會被修改。'),
+    h('p', { class: 'muted' }, '在基準照片上畫框，每個框就是一個零件的特寫；框若指定為某顆加速規，報告 7.1 會在這張大圖上用紅色橢圓標出位置，箭頭指向那顆加速規的特寫照片。其他節點同角度的照片先按「對齊到基準照片」，把照片拖到和半透明的基準照片重疊，框就會自動對上；個別零件位置不同時，再直接拖曳那個框微調（只改那一張）。原始照片不會被修改。'),
     h('div', { class: 'grid2' },
       h('label', null, '角度（母圖）', AR.select(angles.map((a) => ({ value: a.id, label: `${a.name}（${p.regions.filter((r) => r.angleId === a.id).length} 框）` })), S.angleId, (v) => { S.angleId = v; S.sel = null; S.align = false; rerender(); })),
       h('label', null, '拍照節點', AR.select(nodeList.map((n) => ({ value: n.id, label: M.nodeLabel(p, n) + (ref && ref.nodeId === n.id ? '（基準）' : '') })), S.nodeId, (v) => { S.nodeId = v; S.align = false; rerender(); })),
@@ -3054,7 +3219,7 @@ AR.views.crop = async (p) => {
   const boxEls = new Map();
   const place = (el, r) => Object.assign(el.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' });
   regions.forEach((r) => {
-    const el = h('div', { class: 'rbox' + (r.accel ? ' accel' : '') + (S.sel === r.id ? ' sel' : '') + (M.isOverridden(p, r, ph.id) ? ' over' : ''), 'data-id': r.id },
+    const el = h('div', { class: 'rbox' + (r.accelId ? ' accel' : '') + (S.sel === r.id ? ' sel' : '') + (M.isOverridden(p, r, ph.id) ? ' over' : ''), 'data-id': r.id },
       // 框在照片右半邊時，名稱改成靠框的右緣往左長，避免超出照片、把手機版面撐寬
       h('span', { class: 'rlabel' + (getRect(r).x + getRect(r).w / 2 > 0.5 ? ' right' : '') }, r.name), S.sel === r.id ? h('span', { class: 'handle' }) : null);
     place(el, getRect(r));
@@ -3065,7 +3230,7 @@ AR.views.crop = async (p) => {
   // ---- 特寫預覽（對齊時即時更新） ----
   const previews = h('div', { class: 'thumbs' });
   const drawPreviews = () => previews.replaceChildren(...regions.map((r) => h('div', { class: 'pv' + (S.sel === r.id ? ' sel' : ''), onclick: async () => { if (!S.align) { S.sel = r.id; AR.render(); } } },
-    AR.img.cropThumb(url, M.regionRect(p, r, ph.id), ph, { width: 130 }), h('div', { class: 'small' }, (r.accel ? '🔴 ' : '') + r.name))));
+    AR.img.cropThumb(url, M.regionRect(p, r, ph.id), ph, { width: 130 }), h('div', { class: 'small' }, (r.accelId ? '🔴 ' : '') + r.name))));
   drawPreviews();
 
   // ---- 對齊 ----
@@ -3160,7 +3325,9 @@ AR.views.crop = async (p) => {
       if (d.rect.w < 0.01 || d.rect.h < 0.01) { d.el.remove(); return; }
       const name = await AR.prompt('這個框是哪個零件？', '');
       if (!name) { d.el.remove(); return; }
-      const r = { id: AR.uid('r_'), angleId: S.angleId, name, rect: d.rect, accel: /加速規|acc/i.test(name), baseNodeId: S.nodeId };
+      // 名稱和清單裡某顆還沒標位置的加速規相同 → 直接指定給它
+      const acc = M.accelList(p).find((a) => a.name.trim().toLowerCase() === name.trim().toLowerCase() && !p.regions.some((x) => x.accelId === a.id));
+      const r = { id: AR.uid('r_'), angleId: S.angleId, name, rect: d.rect, accelId: acc ? acc.id : '', baseNodeId: S.nodeId };
       p.regions.push(r); S.sel = r.id; S.draw = false;
     } else setRect(d.r, d.rect);
     rerender();
@@ -3177,7 +3344,15 @@ AR.views.crop = async (p) => {
   const selPanel = sel ? h('div', { class: 'card' },
     h('div', { class: 'row wrap' },
       h('input', { class: 'grow', value: sel.name, oninput: (e) => { sel.name = e.target.value; AR.save(); } }),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sel.accel, onchange: (e) => { sel.accel = e.target.checked; rerender(); } }), '加速規')),
+      h('label', null, '加速規位置', AR.select([
+        { value: '', label: '（不是加速規）' },
+        ...M.accelList(p).map((a) => ({ value: a.id, label: `加速規：${a.name}` + (p.regions.some((x) => x !== sel && x.accelId === a.id) ? '（已在別的框）' : '') })),
+        { value: '__new', label: '＋ 新增一顆加速規（用框的名稱）' }], sel.accelId || '', async (v) => {
+        if (v === '__new') { const a = M.newAccel(sel.name); p.accels.push(a); v = a.id; }
+        // 一顆加速規只標在一個框：其他框改成不是
+        if (v) p.regions.forEach((x) => { if (x !== sel && x.accelId === v) x.accelId = ''; });
+        sel.accelId = v; rerender();
+      }))),
     h('div', { class: 'muted small' }, editsBase(sel) ? '這是母框所在的照片：拖曳會改母框，所有未微調的照片跟著變。'
       : M.isOverridden(p, sel, ph.id) ? '這張照片已個別微調。' : '目前套用母框位置；拖曳只會改這一張。'),
     h('div', { class: 'row wrap' },
@@ -3429,7 +3604,7 @@ AR.views.issues = async (p) => {
 AR.views.responses = async (p) => {
   const rerender = () => { AR.save(); AR.render(); };
   const testOpts = [{ value: '', label: '（未指定測項）' }, ...p.tests.map((t) => ({ value: t.id, label: t.name }))];
-  const accelOpts = [{ value: '', label: '（不是加速規響應）' }, ...p.regions.filter((r) => r.accel).map((r) => ({ value: r.id, label: `加速規：${r.name}` }))];
+  const accelOpts = [{ value: '', label: '（不是加速規響應）' }, ...AR.model.accelList(p).map((a) => ({ value: a.id, label: `加速規：${a.name}` }))];
 
   const importDocx = async () => {
     const files = await AR.pickFiles({ accept: '.docx', multiple: true });
@@ -3519,7 +3694,7 @@ AR.views.report = async (p) => {
       warns.length ? h('ul', { class: 'warns' }, warns.map((w) => h('li', null, '⚠ ' + w))) : h('p', { class: 'ok-text' }, '✓ 對應看起來合理'),
       h('details', null, h('summary', null, '要放進報告的照片'),
         h('h4', null, '母圖（System views）'), h('div', { class: 'checks' }, M.enabledItems(p, ['angle']).map((c) => chk('item:' + c.id, c.name, has(c.id)))),
-        h('h4', null, '裁切特寫'), h('div', { class: 'checks' }, p.regions.filter((r) => !r.accel).map((r) => chk('region:' + r.id, r.name, has(r.angleId)))),
+        h('h4', null, '裁切特寫'), h('div', { class: 'checks' }, p.regions.filter((r) => !r.accelId).map((r) => chk('region:' + r.id, r.name, has(r.angleId)))),
         h('h4', null, '零件'), h('div', { class: 'checks' }, M.enabledItems(p, ['part']).map((c) => chk('item:' + c.id, c.name, has(c.id))))));
   });
 

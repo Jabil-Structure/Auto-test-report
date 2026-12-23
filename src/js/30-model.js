@@ -15,7 +15,9 @@
  *   photos: [{ id, nodeId, itemId, blobId, w, h, takenAt, by, note }],
  *            // 架設照（報告 6.1）：nodeId=null, itemId='setup', subitemId
  *            // 對正過的照片多一個 rectify：{ origBlobId, origW, origH, q, ratio, rot }，blobId/w/h 是對正後的圖（見 45-rectify.js）
- *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accel, baseNodeId }],  // 母圖裁切框（比例座標 0~1）
+ *            // 加速規照（報告 7.1）：nodeId=null, itemId='accel', accelId, testId（''＝全部測項共用；有值＝只給那個測項）
+ *   accels: [{ id, name, note, control }],                  // 加速規清單：name＝報告 7.1 列標題（英文位置），control＝控制加速規（排在最後）
+ *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accelId, baseNodeId }],  // 母圖裁切框（比例座標 0~1）；accelId＝這個框標的是哪顆加速規（報告 7.1 紅色橢圓）
  *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框（基準照片座標）
  *   alignRefs: { [angleId]: photoId },                      // 每個角度的對齊基準照片（第一次對齊時固定下來）
  *   alignments: { [photoId]: { tx, ty, s, rot } },          // 照片對齊到基準照片的位置（見 alignedRect）
@@ -28,7 +30,7 @@
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
  *   issues: [{ id, no, subitemId, part, title, desc, severity, status, defectNo, checkItem,
  *              rootCause, suggestion, solution, verifyResult, foundNodeId, refs:[{photoId, regionId}] }],
- *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelId, caption, include }],
+ *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelId, caption, include }],  // accelId＝accels[].id
  *   checkItems: '每行一項，## 開頭為分組',                    // 報告 8.1 檢查清單（全案共用）
  *   config: { table, torque },                              // 報告 4.1、4.2（從 Excel 貼上的表格文字）
  * }
@@ -50,10 +52,11 @@ AR.model = (() => {
         ...D.parts.map((n) => ({ id: AR.uid('c_'), name: n, kind: 'part', enabled: true })),
         { id: 'unsorted', name: '未分類（整批上傳）', kind: 'unsorted', enabled: true },
       ],
-      photos: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
+      photos: [], accels: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
       checkItems: D.checkItems, config: { table: '', torque: '' },
     };
   }
+  const newAccel = (name, { note = '', control = false } = {}) => ({ id: AR.uid('a_'), name, note, control });
 
   const libOf = (key) => D.testLibrary.find((t) => t.key === key);
 
@@ -96,6 +99,8 @@ AR.model = (() => {
     // 被刪分項的架設照：保留，移到「測試前」節點的未分類
     const first = sortedNodes(p)[0];
     p.photos.forEach((ph) => { if (ph.itemId === 'setup' && ids.has(ph.subitemId)) { ph.itemId = 'unsorted'; ph.nodeId = first.id; delete ph.subitemId; } });
+    // 只給這個測項的加速規照：保留，移到「測試前」節點的未分類
+    p.photos.forEach((ph) => { if (ph.itemId === 'accel' && ph.testId === testId) { ph.itemId = 'unsorted'; ph.nodeId = first.id; delete ph.accelId; delete ph.testId; } });
     p.responses.forEach((r) => { if (r.testId === testId) { r.testId = ''; r.subitemId = ''; } });
     ids.forEach((id) => { delete p.verdicts[id]; delete p.subNotes[id]; });
   }
@@ -168,7 +173,24 @@ AR.model = (() => {
       for (const k of ['status', 'defectNo', 'checkItem', 'rootCause', 'suggestion', 'solution', 'verifyResult']) if (iss[k] === undefined) iss[k] = '';
       iss.refs = iss.refs || [];
     }
-    for (const r of p.responses || []) if (r.accelId === undefined) r.accelId = '';
+    // 加速規清單：舊資料只有勾了「加速規」的裁切框，每個框轉成一顆加速規（id 由框的 id 推得，兩台裝置各自升級後合併不會重複）
+    p.accels = p.accels || [];
+    for (const r of p.regions || []) {
+      if (r.accel && !r.accelId) {
+        const id = 'a_' + r.id;
+        if (!p.accels.some((a) => a.id === id)) p.accels.push({ id, name: r.name, note: '', control: false });
+        r.accelId = id;
+      }
+      delete r.accel;
+      if (r.accelId === undefined) r.accelId = '';
+    }
+    for (const r of p.responses || []) {
+      if (r.accelId === undefined) r.accelId = '';
+      if (r.accelId && !p.accels.some((a) => a.id === r.accelId)) {   // 舊資料的 accelId 是裁切框 id
+        const rg = (p.regions || []).find((x) => x.id === r.accelId);
+        r.accelId = rg ? rg.accelId : '';
+      }
+    }
     p.subNotes = p.subNotes || {};
     p.alignRefs = p.alignRefs || {};
     p.alignments = p.alignments || {};
@@ -216,13 +238,31 @@ AR.model = (() => {
 
   const items = (p, kinds = ['angle', 'part']) => p.checklist.filter((c) => kinds.includes(c.kind));
   const enabledItems = (p, kinds) => items(p, kinds).filter((c) => c.enabled);
-  const itemName = (p, id) => (p.checklist.find((c) => c.id === id) || {}).name || (id === 'setup' ? '架設照' : '（已刪除）');
+  const itemName = (p, id) => (p.checklist.find((c) => c.id === id) || {}).name || (id === 'setup' ? '架設照' : id === 'accel' ? '加速規照' : '（已刪除）');
   /** 報告用名稱：角度用英文名稱，其他用清單名稱 */
   const itemNameEn = (p, id) => { const c = p.checklist.find((x) => x.id === id); return c ? (c.en || c.name) : ''; };
 
   const photosOf = (p, nodeId, itemId) => p.photos.filter((ph) => ph.nodeId === nodeId && ph.itemId === itemId);
   const primaryPhoto = (p, nodeId, angleId) => photosOf(p, nodeId, angleId)[0] || null;
   const setupPhotos = (p, subId) => p.photos.filter((ph) => ph.itemId === 'setup' && ph.subitemId === subId);
+
+  /* ---------- 加速規 ---------- */
+
+  /** 加速規清單（報告 7.1 順序）：量測用的在前、控制加速規在後，其餘維持新增順序 */
+  const accelList = (p) => [...(p.accels || []).filter((a) => !a.control), ...(p.accels || []).filter((a) => a.control)];
+  /** 某顆加速規的照片。testId=''：全部測項共用的；有值：只給那個測項的 */
+  const accelPhotos = (p, accelId, testId = '') => p.photos.filter((ph) => ph.itemId === 'accel' && ph.accelId === accelId && (ph.testId || '') === (testId || ''));
+  /** 報告某個測項要用的加速規照片：這個測項另外拍了就用它的，沒拍用共用的 */
+  const accelPhotosFor = (p, accelId, testId) => { const own = accelPhotos(p, accelId, testId); return own.length ? own : accelPhotos(p, accelId, ''); };
+  /** 照片的中文說明（照片檢視、對正畫面的標題） */
+  const photoLabel = (p, ph) => {
+    if (ph.itemId === 'setup') return `架設照｜${subLabel(p, ph.subitemId)}`;
+    if (ph.itemId === 'accel') {
+      const a = (p.accels || []).find((x) => x.id === ph.accelId), t = p.tests.find((x) => x.id === ph.testId);
+      return `加速規照｜${a ? a.name : '（已刪除的加速規）'}｜${t ? '只給 ' + t.name : '全部測項共用'}`;
+    }
+    return `${itemName(p, ph.itemId)}｜${nodeLabel(p, ph.nodeId)}`;
+  };
 
   /* ---------- 對齊（同角度照片對齊到基準照片） ---------- */
 
@@ -387,6 +427,7 @@ AR.model = (() => {
     unionBy(local.regions, incoming.regions);
     unionBy(local.issues, incoming.issues);
     unionBy(local.responses, incoming.responses);
+    unionBy(local.accels, incoming.accels);
     for (const [ph, ov] of Object.entries(incoming.regionOverrides || {})) local.regionOverrides[ph] = { ...ov, ...(local.regionOverrides[ph] || {}) };
     // 對齊：同一個角度的基準照片相同（或本機還沒有基準）才收對方的對齊資料，本機已有的不覆蓋
     for (const [angleId, refId] of Object.entries(incoming.alignRefs || {})) {
@@ -410,6 +451,6 @@ AR.model = (() => {
     photosOf, primaryPhoto, setupPhotos, regionRect, regionRefRect, isOverridden, alignRef, alignmentOf, alignedRect, forgetAlignment,
     suggestAssignment, assignment, assignmentWarnings,
     issuesOf, verdictWarning, verdictEn, testStatus, testProgress, renumberIssues, issueTag, parseTable, parseCheckItems,
-    history, merge,
+    history, merge, newAccel, accelList, accelPhotos, accelPhotosFor, photoLabel,
   };
 })();

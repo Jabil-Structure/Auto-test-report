@@ -29,6 +29,15 @@ AR.pkg = (() => {
       }
       zip.file(path, blob);
       files[ph.blobId] = path;
+      // 對正過的照片：原始照片放在「原始照片/」，資料夾結構與「照片/」相同
+      if (ph.rectify) {
+        const orig = await AR.store.getBlob(ph.rectify.origBlobId);
+        if (orig) {
+          const op = path.replace(/^照片\//, '原始照片/').replace(/\.\w+$/, '.' + extOf(orig));
+          zip.file(op, orig);
+          files[ph.rectify.origBlobId] = op;
+        }
+      }
     }
     for (const r of p.responses) {
       const blob = await AR.store.getBlob(r.blobId);

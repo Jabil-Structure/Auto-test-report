@@ -14,6 +14,7 @@
  *   checklist: [{ id, name, en?, kind:'angle'|'part'|'unsorted', enabled }],
  *   photos: [{ id, nodeId, itemId, blobId, w, h, takenAt, by, note }],
  *            // 架設照（報告 6.1）：nodeId=null, itemId='setup', subitemId
+ *            // 對正過的照片多一個 rectify：{ origBlobId, origW, origH, q, ratio, rot }，blobId/w/h 是對正後的圖（見 45-rectify.js）
  *   regions: [{ id, angleId, name, rect:{x,y,w,h}, accel, baseNodeId }],  // 母圖裁切框（比例座標 0~1）
  *   regionOverrides: { [photoId]: { [regionId]: rect } },  // 個別照片微調後的框（基準照片座標）
  *   alignRefs: { [angleId]: photoId },                      // 每個角度的對齊基準照片（第一次對齊時固定下來）

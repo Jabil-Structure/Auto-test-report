@@ -150,3 +150,9 @@ details summary { cursor: pointer; color: var(--primary); margin-top: 8px; }
   .align-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .rlabel.right { left: auto; right: 0; }
 }
+/* 照片對正（45-rectify.js） */
+.rect-stage { position: relative; line-height: 0; margin: 8px 0; }
+.rect-view { width: 100%; display: block; background: #111; border-radius: 6px; touch-action: none; cursor: crosshair; }
+.rect-loupe { position: absolute; top: 12px; left: 12px; width: 132px; height: 132px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 2px 10px rgba(0,0,0,.5); display: none; pointer-events: none; }
+.rect-preview { display: block; max-width: 100%; max-height: 40vh; background: #111; border-radius: 6px; margin: 4px 0; }
+.thumb.rectified { border: 2px solid var(--ok); }

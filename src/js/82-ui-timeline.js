@@ -32,6 +32,9 @@ AR.photoViewer = async (p, ph, onChange) => {
   const m = AR.modal(title, h('div', null,
     h('img', { class: 'big', src: url }),
     ph.w ? null : h('p', { class: 'warn-text' }, '這張照片格式無法在瀏覽器顯示（可能是 HEIC），建議手機相機改用「最相容」格式。'),
+    ph.w ? h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: async () => { if (await AR.rectify.open(p, ph)) { done(); AR.photoViewer(p, ph, onChange); } } }, ph.rectify ? '📐 調整對正' : '📐 對正'),
+      ph.rectify ? h('span', { class: 'tag ok' }, '已對正（原始照片保留）') : h('span', { class: 'muted small' }, '把機箱外框拉正成長方形；報告與 ③ 裁切會改用對正後的照片')) : null,
     where,
     h('label', null, '備註（報告中會當成照片說明，例如 L／M／R）', h('input', { value: ph.note || '', oninput: (e) => { ph.note = e.target.value; AR.save(); } })),
     h('div', { class: 'muted small' }, `拍攝/加入時間：${AR.fmtTime(ph.takenAt)}　${ph.w}×${ph.h}`),
@@ -42,13 +45,14 @@ AR.photoViewer = async (p, ph, onChange) => {
       delete p.regionOverrides[ph.id];
       p.issues.forEach((i) => (i.refs = (i.refs || []).filter((r) => r.photoId !== ph.id)));
       await AR.store.deleteBlob(ph.blobId);
+      if (ph.rectify) await AR.store.deleteBlob(ph.rectify.origBlobId);
       done();
     } }, '刪除照片'))), { wide: true });
 };
 
 AR.thumb = async (p, ph, onChange) => {
   const url = await AR.blobUrl(ph.blobId);
-  return h('img', { class: 'thumb', src: url, loading: 'lazy', title: ph.note || '', onclick: async () => AR.photoViewer(p, ph, onChange) });
+  return h('img', { class: 'thumb' + (ph.rectify ? ' rectified' : ''), src: url, loading: 'lazy', title: [ph.rectify ? '已對正' : '', ph.note || ''].filter(Boolean).join('｜'), onclick: async () => AR.photoViewer(p, ph, onChange) });
 };
 
 /** 某個分項的架設照（UUT 固定在震動台／衝擊台上的照片，報告 6.1） */

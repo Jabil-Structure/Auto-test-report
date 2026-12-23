@@ -67,7 +67,10 @@ AR.views.home = async () => {
         e.stopPropagation();
         if (!await AR.confirm(`確定刪除「${p.name}」？照片也會一起從這台裝置刪除（已匯出的專案檔不受影響）。`)) return;
         const full = await AR.store.getProject(p.id);
-        for (const x of [...full.photos, ...full.responses]) await AR.store.deleteBlob(x.blobId);
+        for (const x of [...full.photos, ...full.responses]) {
+          await AR.store.deleteBlob(x.blobId);
+          if (x.rectify) await AR.store.deleteBlob(x.rectify.origBlobId);   // 對正前的原始照片
+        }
         await AR.store.deleteProject(p.id);
         AR.render();
       } }, '刪除'))))

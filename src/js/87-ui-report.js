@@ -62,8 +62,8 @@ AR.views.report = async (p) => {
             AR.download(blob, AR.report.fileName(p));
           } catch (err) { console.error(err); AR.alert('產生失敗：' + err.message); } finally { busy.close(); }
         } }, '📊 產生 Excel 報告'),
-        h('button', { class: 'btn', onclick: () => AR.pkg.exportAndSave(p, 'download') }, '匯出專案檔（.zip，含整理好的照片資料夾）'),
-        navigator.share ? h('button', { class: 'btn', onclick: () => AR.pkg.exportAndSave(p, 'share') }, '📤 分享專案檔（存到 OneDrive App）') : null)),
+        h('button', { class: 'btn', onclick: () => AR.pkg.exportAndSave(p) }, '匯出專案檔（.zip，含整理好的照片資料夾）'),
+        navigator.share ? h('button', { class: 'btn', onclick: () => AR.pkg.shareInBatches(p) }, '📤 分批分享專案檔（手機用，存到 OneDrive App）') : null)),
     testPanels,
     settings);
 };

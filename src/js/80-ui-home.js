@@ -50,15 +50,16 @@ AR.views.home = async () => {
         finally { busy.close(); }
       } }, '載入示範資料'),
       h('button', { class: 'btn', onclick: async () => {
-        const [f] = await AR.pickFiles({ accept: '.zip' });
-        if (!f) return;
+        // 可一次選多個（分批分享的 N 包一起選）
+        const fs = await AR.pickFiles({ accept: '.zip', multiple: true });
+        if (!fs.length) return;
         const busy = AR.busy('匯入中…');
-        try {
-          const r = await AR.pkg.importZip(f);
-          AR.toast(r.merged ? `已合併到現有測試案，新增 ${r.added} 張照片` : `已匯入，共 ${r.added} 張照片`);
-          AR.state.project = r.project; AR.go('project', 'timeline');
-        } catch (err) { AR.alert('匯入失敗：' + err.message); } finally { busy.close(); }
-      } }, '匯入／合併專案檔（.zip）')),
+        let res;
+        try { res = await AR.pkg.importMany(fs, (m) => busy.set(m)); } finally { busy.close(); }
+        if (fs.length === 1 && !res.sessions.size && !res.failed.length) AR.toast(`已匯入，新增 ${res.added} 張照片`);
+        else await AR.alert(AR.pkg.importSummary(res));
+        if (res.project) { AR.state.project = res.project; AR.go('project', 'timeline'); }
+      } }, '匯入／合併專案檔（.zip，可一次選多個）')),
     h('h2', null, '測試案'),
     list.length ? h('div', { class: 'cards' }, list.map((p) => h('div', { class: 'card click', onclick: async () => openP(p.id) },
       h('b', null, p.name), h('div', { class: 'muted' }, [p.info?.projectName || p.info?.product, p.info?.phase || p.info?.stage, p.info?.sku].filter(Boolean).join('｜')),

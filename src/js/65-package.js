@@ -16,7 +16,7 @@ AR.pkg = (() => {
   async function exportZip(p, sel = null) {
     const photos = sel ? sel.photos : p.photos, responses = sel ? sel.responses : p.responses;
     const st = { step: '開始打包', photos: 0, bytes: 0 };
-    try { return await buildZip(p, photos, responses, st); }
+    try { return await buildZip(p, photos, responses, st, sel && sel.batch); }
     catch (e) {
       console.error(e);
       const mb = (st.bytes / 1048576).toFixed(0);
@@ -24,7 +24,7 @@ AR.pkg = (() => {
     }
   }
 
-  async function buildZip(p, photos, responses, st) {
+  async function buildZip(p, photos, responses, st, batch) {
     const zip = new JSZip();
     const files = {};
     const nodes = M.sortedNodes(p);
@@ -76,7 +76,7 @@ AR.pkg = (() => {
     }
     st.step = '寫入專案資料';
     const project = photos === p.photos && responses === p.responses ? p : { ...p, photos, responses };
-    zip.file('project.json', JSON.stringify({ format: 'autoreport-project', version: 1, project, files }, null, 1));
+    zip.file('project.json', JSON.stringify({ format: 'autoreport-project', version: 1, project, files, ...(batch ? { batch } : {}) }, null, 1));
     st.step = '壓縮成 zip';
     return await zip.generateAsync({ type: 'blob' });
   }
@@ -127,8 +127,9 @@ AR.pkg = (() => {
     return out;
   }
 
-  /** 每包兩個步驟：按「打包」→ 同一列變成「📤 分享」，再按一次才叫出分享選單
-   *  （iOS 只允許「剛按下按鈕」時叫出分享選單，打包要時間，所以不能接在打包後面直接叫）。 */
+  /** 每包只按一次「📤 分享」：打開清單時先自動打包第 1 包；分享完一包、回到 App 後，自動打包下一包還沒分享的。
+   *  （iOS 只允許「剛按下按鈕」時叫出分享選單，打包要時間，所以打包一定在按鈕之前先做好。）
+   *  檔名帶「01of12」，方便在 OneDrive 檢查有沒有漏。 */
   async function shareInBatches(p) {
     const busy = AR.busy('計算照片大小…');
     let list;
@@ -136,25 +137,38 @@ AR.pkg = (() => {
     catch (e) { console.error(e); AR.alert('讀取照片失敗：' + errText(e)); return; }
     finally { busy.close(); }
     const total = list.length, pad = (n) => String(n).padStart(2, '0');
-    let ready = null;   // 打包好、等著分享的那一包 { k, file }；一次只留一包，免得佔記憶體
+    // 同一次分批分享的編號：電腦端一次匯入多包時，用來檢查這一次的 N 包有沒有漏
+    const session = AR.uid('b_');
+    list.forEach((b, k) => { b.batch = { session, k: k + 1, total, label: b.label, at: AR.now() }; });
+    let ready = null;     // 打包好、等著分享的那一包 { k, file }；一次只留一包，免得佔記憶體
+    let packing = -1;     // 正在打包第幾包（-1＝沒有）
+    let closed = false;
+    const next = (from = 0) => { for (let j = 0; j < total; j++) { const k = (from + j) % total; if (!list[k].done) return k; } return -1; };
+    const main = h('div', { class: 'row' });
     const rows = h('div');
-    const draw = () => rows.replaceChildren(...list.map((b, k) => h('div', { class: 'row wrap' },
-      h('span', { class: 'grow' }, `${k + 1}. ${b.label}`,
-        h('span', { class: 'tag' }, `${b.count} 張・${mbText(b.bytes)}`),
-        b.done ? h('span', { class: 'tag ok' }, '已分享') : null),
-      ready && ready.k === k
-        ? h('button', { class: 'btn primary small', onclick: () => share(k) }, '📤 分享')
-        : h('button', { class: 'btn small', onclick: () => pack(k) }, b.done ? '再打包一次' : '打包'))));
+    const draw = () => {
+      const left = list.filter((b) => !b.done).length;
+      main.replaceChildren(
+        ready ? h('button', { class: 'btn primary big', onclick: () => share(ready.k) }, `📤 分享第 ${ready.k + 1}/${total} 包`)
+          : packing >= 0 ? h('span', { class: 'muted' }, `打包第 ${packing + 1}/${total} 包中…`)
+            : left ? h('span', { class: 'muted' }, '請按下方的「打包」') : h('b', { class: 'ok-text' }, `✓ ${total} 包都分享完了`));
+      rows.replaceChildren(...list.map((b, k) => h('div', { class: 'row wrap' },
+        h('span', { class: 'grow' }, `${k + 1}/${total}　${b.label}`,
+          h('span', { class: 'tag' }, `${b.count} 張・${mbText(b.bytes)}`),
+          b.done ? h('span', { class: 'tag ok' }, '已分享') : null),
+        packing === k || (ready && ready.k === k) ? null
+          : h('button', { class: 'btn small', disabled: packing >= 0, onclick: () => pack(k) }, b.done ? '重新打包' : '打包'))));
+    };
     const pack = async (k) => {
-      ready = null; draw();
+      if (closed || k < 0) return;
+      ready = null; packing = k; draw();
       const b = list[k];
-      const bz = AR.busy(`打包第 ${k + 1}／${total} 包…`);
       try {
         const blob = await exportZip(p, b);
         const name = `${AR.safeName(p.name)}_專案檔_${pad(k + 1)}of${pad(total)}_${AR.safeName(b.label)}.zip`;
         ready = { k, file: new File([blob], name, { type: 'application/zip' }) };
-      } catch (e) { AR.alert(`第 ${k + 1} 包打包失敗：` + e.message); }
-      finally { bz.close(); }
+      } catch (e) { AR.alert(`第 ${k + 1}/${total} 包打包失敗：` + e.message); }
+      finally { packing = -1; }
       draw();
     };
     const share = async (k) => {
@@ -163,17 +177,25 @@ AR.pkg = (() => {
         // navigator.share 必須在按下的當下呼叫（前面不能有 await）
         if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: file.name });
         else AR.download(file, file.name);
-        list[k].done = true; ready = null;
       } catch (e) {
-        if (e.name !== 'AbortError') { console.error(e); AR.alert('分享失敗：' + errText(e)); }
+        // 取消：留著這包，可以再按一次；其他錯誤：跳出原因
+        if (e.name !== 'AbortError') { console.error(e); AR.alert(`第 ${k + 1}/${total} 包分享失敗：` + errText(e)); }
+        draw();
+        return;
       }
+      list[k].done = true; ready = null;
       draw();
+      await pack(next(k + 1));   // 自動準備下一包
     };
     draw();
     AR.modal(`分批分享專案檔（共 ${total} 包）`, h('div', null,
-      h('p', { class: 'muted small' }, '手機一次打包全部照片會記憶體不夠，所以分成好幾包，一包一包處理：按「打包」，再按「📤 分享」存到 OneDrive。'
-        + '電腦端用「匯入／合併專案檔」把每一包都匯入，就會合併回完整專案；每包都帶完整的測項與問題紀錄，匯入順序不拘。'),
-      rows), { wide: true });
+      h('p', { class: 'muted small' }, '手機一次打包全部照片會記憶體不夠，所以分成好幾包。每包按一次「📤 分享」存到 OneDrive，存好後會自動準備下一包，繼續按同一顆按鈕就好。'
+        + '檔名有「01of12」這樣的編號，可以在 OneDrive 檢查有沒有漏。電腦端按「匯入／合併專案檔」一次選取全部的包，就會合併回完整專案，並告訴你有沒有缺包。'),
+      main, rows), { wide: true });
+    // 關掉清單就不再自動打包
+    const bg = document.body.lastElementChild;
+    new MutationObserver((_, obs) => { if (!bg.isConnected) { closed = true; ready = null; obs.disconnect(); } }).observe(document.body, { childList: true });
+    await pack(0);
   }
 
   /** 匯入：同一個測試案（id 相同）會合併；否則新增 */
@@ -194,11 +216,44 @@ AR.pkg = (() => {
       const added = M.merge(local, incoming);
       local.updatedAt = AR.now();
       await AR.store.putProject(local);
-      return { project: local, merged: true, added };
+      return { project: local, merged: true, added, batch: meta.batch || null };
     }
     await AR.store.putProject(incoming);
-    return { project: incoming, merged: false, added: incoming.photos.length };
+    return { project: incoming, merged: false, added: incoming.photos.length, batch: meta.batch || null };
   }
 
-  return { exportZip, exportAndSave, batches, shareInBatches, importZip };
+  /** 一次匯入多個專案檔（分批分享的 N 包）：依序匯入合併，回傳每一次分批分享收到幾包、缺哪幾包。
+   *  批次編號優先讀 zip 裡的 batch 資料；舊版沒有時改讀檔名的「01of12」。 */
+  async function importMany(files, onProgress = () => {}) {
+    const res = { project: null, added: 0, ok: 0, failed: [], sessions: new Map(), plain: 0 };
+    for (const [i, f] of files.entries()) {
+      onProgress(`匯入第 ${i + 1}/${files.length} 個檔案…`);
+      try {
+        const r = await importZip(f);
+        res.project = r.project; res.added += r.added; res.ok++;
+        const m = /(\d+)of(\d+)/i.exec(f.name);
+        const b = r.batch || (m ? { session: 'name:' + r.project.id + ':' + Number(m[2]), k: Number(m[1]), total: Number(m[2]) } : null);
+        if (!b) { res.plain++; continue; }
+        if (!res.sessions.has(b.session)) res.sessions.set(b.session, { total: b.total, got: new Set(), at: b.at || '' });
+        res.sessions.get(b.session).got.add(b.k);
+      } catch (e) { console.error(e); res.failed.push(`${f.name}：${errText(e)}`); }
+    }
+    return res;
+  }
+
+  /** importMany 的結果 → 給使用者看的文字 */
+  function importSummary(res) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const lines = [`匯入 ${res.ok} 個檔案，新增 ${res.added} 張照片。`];
+    for (const s of res.sessions.values()) {
+      const miss = [];
+      for (let k = 1; k <= s.total; k++) if (!s.got.has(k)) miss.push(`${pad(k)}of${pad(s.total)}`);
+      const when = s.at ? `（${AR.fmtTime(s.at)} 分享）` : '';
+      lines.push(miss.length ? `⚠ 分批分享${when}：已匯入 ${s.got.size}/${s.total} 包，缺 ${miss.join('、')}` : `✓ 分批分享${when}：${s.total}/${s.total} 包都匯入了`);
+    }
+    if (res.failed.length) lines.push('', `✗ ${res.failed.length} 個檔案匯入失敗：`, ...res.failed);
+    return lines.join('\n');
+  }
+
+  return { exportZip, exportAndSave, batches, shareInBatches, importZip, importMany, importSummary };
 })();

@@ -2993,6 +2993,33 @@ AR.views.setup = async (p) => {
       p.checklist = p.checklist.filter((x) => x !== c); rerender();
     } }, '刪除'));
 
+  // ---- 母圖角度：固定 10 個＋自訂（例如同一個方向要兩張母圖：剛開蓋、拿掉 air duct 後） ----
+  const lastAngleIdx = () => p.checklist.reduce((k, c, i) => (c.kind === 'angle' ? i : k), -1);
+  const angleRow = (c) => (!c.custom ? partRow(c) : h('div', { class: 'row wrap' },
+    h('input', { type: 'checkbox', checked: c.enabled, onchange: (e) => { c.enabled = e.target.checked; save(); } }),
+    h('input', { class: 'grow', value: c.name, placeholder: '介面名稱（例：開蓋－上（拿掉 air duct））', oninput: (e) => { c.name = e.target.value; save(); } }),
+    h('input', { class: 'grow', value: c.en || '', placeholder: '報告英文（例：Top (w/o air duct)）', oninput: (e) => { c.en = e.target.value; save(); } }),
+    h('button', { class: 'btn ghost small danger', onclick: async () => {
+      const n = p.photos.filter((x) => x.itemId === c.id).length;
+      const regs = p.regions.filter((r) => r.angleId === c.id);
+      if ((n || regs.length) && !await AR.confirm(`刪除母圖「${c.name}」？` + (n ? `它的 ${n} 張照片會移到「未分類」。` : '') + (regs.length ? `畫在它上面的 ${regs.length} 個框也會一起刪除。` : ''))) return;
+      const gone = new Set(regs.map((r) => r.id));
+      p.photos.forEach((x) => { if (x.itemId === c.id) { x.itemId = 'unsorted'; delete p.alignments[x.id]; } });
+      p.regions = p.regions.filter((r) => !gone.has(r.id));
+      p.issues.forEach((iss) => (iss.refs || []).forEach((rf) => { if (gone.has(rf.regionId)) delete rf.regionId; }));
+      delete p.alignRefs[c.id];
+      p.checklist = p.checklist.filter((x) => x !== c); rerender();
+    } }, '刪除')));
+  const addAngle = async () => {
+    const name = await AR.prompt('新母圖的名稱（介面用，例：開蓋－上（拿掉 air duct））'); if (!name) return;
+    const en = await AR.prompt('報告用的英文名稱（例：Top (w/o air duct)）', name); if (en === null) return;
+    const angles = M.items(p, ['angle']);
+    const after = await AR.choose('放在哪個母圖後面？（決定拍照清單與報告的順序）', angles.map((a) => a.name)); if (!after) return;
+    const idx = p.checklist.indexOf(angles.find((a) => a.name === after));
+    p.checklist.splice(idx + 1, 0, { id: AR.uid('ang_c_'), name, en: en || name, kind: 'angle', enabled: true, custom: true });
+    rerender();
+  };
+
   // ---- 加速規清單（報告 7.1 每顆一列） ----
   const accs = M.accelList(p);
   const nCtl = accs.filter((a) => a.control).length;
@@ -3028,8 +3055,10 @@ AR.views.setup = async (p) => {
   const checklist = h('section', { class: 'panel' },
     h('h2', null, '拍照清單'),
     h('p', { class: 'muted' }, '取消勾選的項目不會出現在拍照畫面。每個項目都可以放多張照片。零件名稱會直接當成報告 4.3／8.3 的小標題，建議用英文；裁切框若與零件同名，會放在同一個小標題下。'),
-    h('h3', null, '固定母圖角度（10 個）'),
-    M.items(p, ['angle']).map(partRow),
+    h('h3', null, '母圖角度'),
+    h('p', { class: 'muted small' }, '固定 10 個角度之外，可以自己新增母圖，例如同一個方向要兩張：剛開蓋一張、拿掉 air duct 後一張。新增的母圖在拍照清單是獨立一項，在 ③ 各自畫框、各自對齊，報告 System views 用它的英文名稱。'),
+    M.items(p, ['angle']).map(angleRow),
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn small', onclick: addAngle }, '＋ 新增母圖角度')),
     h('h3', null, '單獨拍攝的零件'),
     M.items(p, ['part']).map(partRow),
     h('div', { class: 'row wrap' },
@@ -3039,6 +3068,8 @@ AR.views.setup = async (p) => {
         const lists = (await AR.store.getSetting('checklists')) || {};
         lists[name] = {
           parts: M.items(p, ['part']).map((c) => ({ name: c.name, enabled: c.enabled })),
+          // 自訂母圖：記住排在哪個母圖後面，套用時放回同樣位置
+          angles: M.items(p, ['angle']).map((c, i, all) => (c.custom ? { id: c.id, name: c.name, en: c.en, enabled: c.enabled, after: (all[i - 1] || {}).id || '' } : null)).filter(Boolean),
           regions: p.regions.map((r) => ({ angleId: r.angleId, name: r.name, rect: r.rect, accelName: ((p.accels || []).find((a) => a.id === r.accelId) || {}).name || '' })),
           accels: M.accelList(p).map((a) => ({ name: a.name, note: a.note || '', control: !!a.control })),
           checkItems: p.checkItems, config: { ...p.config },
@@ -3053,16 +3084,26 @@ AR.views.setup = async (p) => {
         const L = lists[name];
         const have = new Set(M.items(p, ['part']).map((c) => c.name));
         L.parts.forEach((x) => { if (!have.has(x.name)) p.checklist.splice(p.checklist.findIndex((c) => c.kind === 'unsorted'), 0, { id: AR.uid('c_'), name: x.name, kind: 'part', enabled: x.enabled }); });
+        // 自訂母圖：同 id 或同名的沿用，沒有的加在原本的位置；框的 angleId 跟著對應過去
+        const angleMap = {};
+        (L.angles || []).forEach((a) => {
+          const hit = M.items(p, ['angle']).find((c) => c.id === a.id || (c.custom && c.name.trim() === a.name.trim()));
+          if (hit) { angleMap[a.id] = hit.id; return; }
+          const afterIdx = p.checklist.findIndex((c) => c.id === (angleMap[a.after] || a.after));
+          p.checklist.splice(afterIdx >= 0 ? afterIdx + 1 : lastAngleIdx() + 1, 0, { id: a.id, name: a.name, en: a.en || a.name, kind: 'angle', enabled: a.enabled !== false, custom: true });
+          angleMap[a.id] = a.id;
+        });
         const base = M.sortedNodes(p)[0].id;
         // 加速規：名稱相同的沿用，沒有的新增（舊版機種清單沒有加速規清單，用勾了加速規的框名稱）
         const accByName = (nm) => p.accels.find((a) => a.name.trim().toLowerCase() === String(nm).trim().toLowerCase());
         const wantAcc = L.accels || (L.regions || []).filter((r) => r.accel).map((r) => ({ name: r.name, note: '', control: false }));
         wantAcc.forEach((a) => { if (!accByName(a.name)) p.accels.push(M.newAccel(a.name, { note: a.note || '', control: !!a.control })); });
         (L.regions || []).forEach((r) => {
-          if (p.regions.some((x) => x.angleId === r.angleId && x.name === r.name)) return;
+          const angleId = angleMap[r.angleId] || r.angleId;
+          if (!p.checklist.some((c) => c.id === angleId) || p.regions.some((x) => x.angleId === angleId && x.name === r.name)) return;
           const accName = r.accelName || (r.accel ? r.name : '');
           const acc = accName && accByName(accName);
-          p.regions.push({ angleId: r.angleId, name: r.name, rect: r.rect, id: AR.uid('r_'), baseNodeId: base, accelId: acc ? acc.id : '' });
+          p.regions.push({ angleId, name: r.name, rect: r.rect, id: AR.uid('r_'), baseNodeId: base, accelId: acc ? acc.id : '' });
         });
         if (L.checkItems) p.checkItems = L.checkItems;
         if (L.config) { if (!p.config.table) p.config.table = L.config.table || ''; if (!p.config.torque) p.config.torque = L.config.torque || ''; }

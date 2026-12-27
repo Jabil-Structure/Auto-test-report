@@ -103,6 +103,7 @@ python build.py
 - 照片對齊到基準照片的平移、縮放、旋轉存在 `alignments`，基準照片存在 `alignRefs`；裁切時由 `AR.model.regionRect` 換算到每張照片（`alignedRect`）。
 - 拍照節點掛在「某個分項之後」，所以調整時間軸順序時，節點會跟著分項移動。
 - 架設照（報告 6.1）不屬於拍照節點：`nodeId=null, itemId='setup', subitemId`。
+- 自訂母圖角度：`checklist` 裡 `kind:'angle', custom:true` 的項目（id 以 `ang_c_` 開頭），在 ① 拍照清單新增、改名、刪除；排在選定的母圖後面，拍照清單、③ 與報告 System views 都照這個順序。刪除時照片移到未分類、畫在上面的框一起刪除。機種清單會記住自訂母圖與它的位置。
 - 加速規清單在 `accels`（所有測項共用）。加速規照不屬於拍照節點：`nodeId=null, itemId='accel', accelId, testId`（`''`＝全部測項共用）。報告 7.1 每顆一列，控制加速規排最後；某個測項另外拍了就用它的照片，沒拍用共用的。③ 的框以 `accelId` 指定是哪顆加速規，報告在測試前母圖上畫紅色橢圓，箭頭指向第一張加速規照（沒有照片才從母圖裁切）。舊資料勾了加速規的框，`migrate` 會轉成清單（id＝`'a_' + 框的 id`，兩台裝置各自升級後合併不會重複）。
 - 每個測項（報告的一個工作表）各自一組測試前／後節點，存在 `assignments[testId]`。沒手動指定時由 `suggestAssignment` 建議：測試前＝最一開始的測試前節點；測試後＝時間軸全部分項做完後的第一個節點，這個測項有問題紀錄（`issues[].subitemId` 屬於這個測項）時，改用最早發生問題的分項之後的第一個節點。舊資料存在報告大項（group id）底下的設定，`migrate` 會複製給大項裡的每個測項。
 - `groups` 只用來讓時間軸依軸向交錯排列（`regroupByAxis`），畫面上不再顯示「報告大項」。

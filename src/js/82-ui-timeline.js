@@ -27,6 +27,82 @@ AR.copyPhoto = async (p, ph, changes) => {
   return cp;
 };
 
+/* ---------- 存到手機相簿（測試階段的備份） ----------
+ * 網頁不能直接寫入 iPhone 相簿，只能叫出分享選單，由使用者點「儲存 N 張影像」。
+ * 每次最多 ALBUM_BATCH 張（張數太多分享選單會很慢、佔記憶體）；存過的照片記 ph.savedToAlbum，下次只帶沒存過的。
+ * 存的是拍下來的原始照片（對正過的照片存原圖）。 */
+AR.ALBUM_BATCH = 20;
+AR.unsavedPhotos = (photos) => photos.filter((ph) => !ph.savedToAlbum);
+
+/** 存到相簿的按鈕。getPhotos：回傳這個範圍的照片（每次按都重新取，才會包含剛拍的） */
+AR.albumButton = (p, getPhotos, cls = 'btn small', onDone = null) => {
+  const all = getPhotos(), left = AR.unsavedPhotos(all).length;
+  if (!all.length) return null;
+  return h('button', { class: cls, title: '把照片存到這支手機的相簿當備份', onclick: () => AR.saveToAlbum(p, getPhotos, onDone) },
+    left ? `💾 存到相簿（${left} 張未存）` : '💾 已存到相簿 ✓');
+};
+
+AR.saveToAlbum = async (p, getPhotos, onDone = null) => {
+  const M = AR.model;
+  let list = AR.unsavedPhotos(getPhotos());
+  if (!list.length) {
+    if (!await AR.confirm('這些照片都已經存到相簿了。要全部再存一次嗎？')) return;
+    list = getPhotos();
+  }
+  if (!navigator.canShare || !navigator.canShare({ files: [new File([new Blob([''], { type: 'image/jpeg' })], 'x.jpg', { type: 'image/jpeg' })] })) {
+    return AR.alert('這個瀏覽器不能把照片交給相簿（分享選單不支援照片）。請在 iPhone 上使用。');
+  }
+  const total = list.length, nBatch = Math.ceil(total / AR.ALBUM_BATCH);
+  let k = 0, ready = null, closed = false, saved = 0;
+  const main = h('div', { class: 'row wrap' }), info = h('p', { class: 'muted small' });
+  const draw = () => {
+    info.textContent = `共 ${total} 張，分 ${nBatch} 批；已存 ${saved} 張。`;
+    main.replaceChildren(
+      ready ? h('button', { class: 'btn primary big', onclick: share }, `💾 存第 ${k + 1}/${nBatch} 批（${ready.files.length} 張）`)
+        : k >= nBatch ? h('b', { class: 'ok-text' }, `✓ ${total} 張都存好了`) : h('span', { class: 'muted' }, `準備第 ${k + 1}/${nBatch} 批…`));
+  };
+  const prepare = async () => {
+    ready = null; draw();
+    if (closed || k >= nBatch) return;
+    const part = list.slice(k * AR.ALBUM_BATCH, (k + 1) * AR.ALBUM_BATCH), files = [];
+    try {
+      for (const [i, ph] of part.entries()) {
+        const b = await AR.store.getBlob(ph.rectify ? ph.rectify.origBlobId : ph.blobId);
+        if (!b) continue;
+        const ext = b.type === 'image/png' ? 'png' : 'jpg';
+        files.push(new File([b], `${AR.safeName(M.photoLabel(p, ph))}_${k * AR.ALBUM_BATCH + i + 1}.${ext}`, { type: b.type || 'image/jpeg' }));
+      }
+    } catch (e) { console.error(e); AR.alert('讀取照片失敗：' + (e.message || e.name)); return; }
+    ready = { part, files };
+    draw();
+  };
+  async function share() {
+    const { part, files } = ready;
+    try {
+      // navigator.share 必須在按下的當下呼叫（前面不能有 await）
+      await navigator.share({ files });
+    } catch (e) {
+      if (e.name !== 'AbortError') { console.error(e); AR.alert(`第 ${k + 1}/${nBatch} 批失敗：` + (e.message || e.name)); }
+      draw(); return;
+    }
+    // 分享選單關閉＝使用者選了某個動作；iPhone 不會告訴網頁選的是不是「儲存影像」
+    const now = AR.now();
+    part.forEach((ph) => { ph.savedToAlbum = now; });
+    saved += part.length; k++;
+    AR.save();
+    await prepare();
+  }
+  draw();
+  const m = AR.modal('💾 存到手機相簿', h('div', null,
+    h('p', { class: 'muted small', style: 'margin-top:0' }, '按下面的按鈕會叫出分享選單，請點「儲存 N 張影像」。一批最多 20 張，存完會自動準備下一批。存的是原始照片（對正前）。'),
+    h('p', { class: 'warn-text small' }, '⚠ 手機若開了「iCloud 照片」，存進相簿的照片會自動上傳到個人 iCloud。'),
+    info, main), { wide: true });
+  const wrap = document.body.lastElementChild;
+  new MutationObserver((_, obs) => { if (!wrap.isConnected) { closed = true; obs.disconnect(); (onDone || AR.render)(); } }).observe(document.body, { childList: true });
+  void m;
+  await prepare();
+};
+
 /** 選幾個分項（勾選框），回傳勾選的分項 id 陣列；取消回傳 null */
 AR.pickSubitems = (p, title, exclude = []) => new Promise((resolve) => {
   const M = AR.model;
@@ -138,6 +214,7 @@ AR.setupPhotoModal = (p, subId) => {
           catch (err) { b.close(); await AR.alert('複製失敗：' + err.message); return; }
           b.close(); AR.save(); draw(); AR.render();
         } }, '📋 從其他分項複製') : null,
+        AR.albumButton(p, () => M.setupPhotos(p, subId), 'btn', () => { draw(); AR.render(); }),
         h('span', { class: 'grow' }),
         h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
   };
@@ -175,8 +252,9 @@ AR.accelPhotoModal = (p, testId = '') => {
         ? '這裡拍的照片只放進這個測項的報告 7.1；這裡沒拍的加速規，報告用共用照片。'
         : '共用照片會放進每個測項的報告 7.1。某個測項重新黏貼或位置不同時，上面改選「只給」那個測項再另外拍。'),
       accs.length ? h('div', null, await Promise.all(accs.map(row))) : h('p', { class: 'warn-text' }, '還沒有加速規，可以在下面直接新增，或到「① 基本資料與測項」整理清單。'),
-      h('div', { class: 'row' },
+      h('div', { class: 'row wrap' },
         h('button', { class: 'btn small', onclick: async () => { const n = await AR.prompt('加速規位置名稱（英文，例如 MB-CPU）'); if (n) { p.accels.push(M.newAccel(n)); AR.save(); redraw(); } } }, '＋ 新增加速規'),
+        AR.albumButton(p, () => p.photos.filter((x) => x.itemId === 'accel'), 'btn small', redraw),
         h('span', { class: 'grow' }),
         h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
   };
@@ -290,6 +368,7 @@ AR.views.node = async (p, nodeId) => {
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!onlyMissing, onchange: (e) => { AR.state.sub.onlyMissing = e.target.checked; rerender(); } }), '只顯示未拍'),
       h('button', { class: 'btn small', onclick: async () => { const fs = await AR.pickFiles({ multiple: true }); if (fs.length) { await AR.addPhotos(p, nodeId, 'unsorted', fs); rerender(); } } }, '整批上傳（先放未分類）'),
       h('button', { class: 'btn small', onclick: () => AR.pkg.shareInBatches(p) }, '📤 存到 OneDrive（分批分享專案檔）'),
+      AR.albumButton(p, () => p.photos.filter((x) => x.nodeId === nodeId)),
       h('button', { class: 'btn small', onclick: async () => { AR.state.issueDraft = { foundNodeId: nodeId, subitemId: n.after || '' }; AR.go('project', 'issues'); } }, '⚠ 在現場記錄問題'),
       n.after ? null : AR.accelButton(p)),
     unsorted.length ? h('section', { class: 'panel' }, h('h3', null, `未分類（${unsorted.length}）`), h('p', { class: 'muted small' }, '點照片選擇要歸到哪個項目。'),

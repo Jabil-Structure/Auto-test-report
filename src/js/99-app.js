@@ -13,8 +13,19 @@ AR.TABS = [
   { id: 'report', label: '⑦ 產生報告' },
 ];
 
+/** iPhone 縮放卡住時（例如從 Excel 預覽或分享選單回來後，畫面邊邊被切掉）恢復成 100%。
+ *  做法：暫時在 viewport 加上 maximum-scale=1 讓 Safari 縮回，再拿掉，使用者之後仍可雙指縮放。 */
+AR.resetZoom = () => {
+  const vv = window.visualViewport, meta = document.querySelector('meta[name=viewport]');
+  if (!vv || !meta || Math.abs(vv.scale - 1) < 0.02) return;
+  const orig = meta.getAttribute('content');
+  meta.setAttribute('content', orig + ', maximum-scale=1');
+  setTimeout(() => meta.setAttribute('content', orig), 300);
+};
+
 AR.go = (view, tab) => {
   AR.state.view = view;
+  AR.resetZoom();
   if (tab && tab !== AR.state.tab) { AR.state.tab = tab; AR.state.sub = {}; }
   AR.render();
   window.scrollTo(0, 0);
@@ -51,7 +62,8 @@ AR.render = async () => {
 };
 
 window.addEventListener('beforeunload', () => AR.save.now());
-document.addEventListener('visibilitychange', () => { if (document.hidden) AR.save.now(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) AR.save.now(); else AR.resetZoom(); });
+window.addEventListener('focus', () => AR.resetZoom());
 
 (async () => {
   if (!window.indexedDB) {

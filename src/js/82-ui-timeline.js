@@ -17,7 +17,36 @@ AR.addPhotos = async (p, nodeId, itemId, files, extra = {}) => {
   AR.save();
 };
 
-/** 大圖檢視：移動、備註、刪除 */
+/** 複製一張照片（照片檔另存一份，刪除其中一張不影響另一張）。changes：複本要改的欄位，例如 { subitemId } 或 { itemId, nodeId }。
+ *  對正過的照片連同原始照片與對正設定一起複製；③ 的對齊與框微調不複製（換了項目，要重新對齊）。 */
+AR.copyPhoto = async (p, ph, changes) => {
+  const dup = async (id) => { const b = await AR.store.getBlob(id); if (!b) throw new Error('找不到照片資料（可能已被刪除）'); return AR.store.putBlob(b); };
+  const cp = { ...AR.clone(ph), ...changes, id: AR.uid('ph_'), blobId: await dup(ph.blobId), copiedFrom: ph.id };
+  if (ph.rectify) cp.rectify = { ...AR.clone(ph.rectify), origBlobId: await dup(ph.rectify.origBlobId) };
+  p.photos.push(cp);
+  return cp;
+};
+
+/** 選幾個分項（勾選框），回傳勾選的分項 id 陣列；取消回傳 null */
+AR.pickSubitems = (p, title, exclude = []) => new Promise((resolve) => {
+  const M = AR.model;
+  const picked = new Set();
+  let done = false;
+  const finish = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+  const rows = p.timeline.filter((sid) => !exclude.includes(sid)).map((sid) => {
+    const n = M.setupPhotos(p, sid).length;
+    return h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picked.add(sid) : picked.delete(sid)) }),
+      M.subLabel(p, sid), n ? h('span', { class: 'tag' }, `已有 ${n} 張`) : null);
+  });
+  const m = AR.modal(title, h('div', null, rows,
+    h('div', { class: 'row end' },
+      h('button', { class: 'btn', onclick: () => finish(null) }, '取消'),
+      h('button', { class: 'btn primary', onclick: () => finish([...picked]) }, '複製'))));
+  const wrap = document.body.lastElementChild;
+  new MutationObserver((_, obs) => { if (!wrap.isConnected) { obs.disconnect(); finish(null); } }).observe(document.body, { childList: true });
+});
+
+/** 大圖檢視：移動、複製、備註、刪除 */
 AR.photoViewer = async (p, ph, onChange) => {
   const M = AR.model;
   const url = await AR.blobUrl(ph.blobId);
@@ -32,6 +61,30 @@ AR.photoViewer = async (p, ph, onChange) => {
     : h('div', { class: 'grid2' },
       h('label', null, '歸到清單項目', AR.select(M.items(p, ['angle', 'part', 'unsorted']).map((c) => ({ value: c.id, label: c.name })), ph.itemId, (v) => { M.forgetAlignment(p, ph); ph.itemId = v; done(); })),
       h('label', null, '歸到拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), ph.nodeId, (v) => { M.forgetAlignment(p, ph); ph.nodeId = v; done(); })));
+  // 複製：架設照複製到其他分項（例如 +X、-X 架設相同）；其他照片複製一份到別的清單項目（例如一張照片拍到兩個零件）
+  const copyBox = () => {
+    if (ph.itemId === 'accel') return null;
+    const run = async (targets, make) => {
+      if (!targets.length) return;
+      const b = AR.busy('複製中…');
+      try { for (const t of targets) await AR.copyPhoto(p, ph, make(t)); }
+      catch (err) { b.close(); await AR.alert('複製失敗：' + err.message); return; }
+      b.close(); AR.save(); AR.toast(`已複製 ${targets.length} 份`); onChange && onChange();
+    };
+    if (isSetup) return h('div', { class: 'row wrap' },
+      h('button', { class: 'btn small', onclick: async () => {
+        const ids = await AR.pickSubitems(p, '這張架設照要複製到哪些分項？', [ph.subitemId]);
+        if (ids) await run(ids, (sid) => ({ subitemId: sid }));
+      } }, '📋 複製到其他分項…'),
+      h('span', { class: 'muted small' }, '架設相同的分項（例如 +X、-X）不用重拍'));
+    const items = M.items(p, ['angle', 'part']);
+    let itemId = (items.find((c) => c.id !== ph.itemId) || {}).id || '', nodeId = ph.nodeId;
+    return h('details', null, h('summary', null, '📋 複製一份到其他項目（一張照片拍到兩個零件時用）'),
+      h('div', { class: 'grid2' },
+        h('label', null, '複製到清單項目', AR.select(items.filter((c) => c.id !== ph.itemId).map((c) => ({ value: c.id, label: c.name })), itemId, (v) => (itemId = v))),
+        h('label', null, '拍照節點', AR.select(M.sortedNodes(p).map((n) => ({ value: n.id, label: M.nodeLabel(p, n) })), nodeId, (v) => (nodeId = v)))),
+      h('div', { class: 'row end' }, h('button', { class: 'btn small primary', onclick: () => itemId && run([itemId], (id) => ({ itemId: id, nodeId })) }, '複製')));
+  };
   const m = AR.modal(M.photoLabel(p, ph), h('div', null,
     h('img', { class: 'big', src: url }),
     ph.w ? null : h('p', { class: 'warn-text' }, '這張照片格式無法在瀏覽器顯示（可能是 HEIC），建議手機相機改用「最相容」格式。'),
@@ -39,6 +92,7 @@ AR.photoViewer = async (p, ph, onChange) => {
       h('button', { class: 'btn', onclick: async () => { if (await AR.rectify.open(p, ph)) { done(); AR.photoViewer(p, ph, onChange); } } }, ph.rectify ? '📐 調整對正' : '📐 對正'),
       ph.rectify ? h('span', { class: 'tag ok' }, '已對正（原始照片保留）') : h('span', { class: 'muted small' }, '把機箱外框拉正成長方形；報告與 ③ 裁切會改用對正後的照片')) : null,
     where,
+    copyBox(),
     h('label', null, '備註（報告中會當成照片說明，例如 L／M／R）', h('input', { value: ph.note || '', oninput: (e) => { ph.note = e.target.value; AR.save(); } })),
     h('div', { class: 'muted small' }, `拍攝/加入時間：${AR.fmtTime(ph.takenAt)}　${ph.w}×${ph.h}`),
     h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => {
@@ -65,13 +119,25 @@ AR.setupPhotoModal = (p, subId) => {
   const m = AR.modal(`架設照｜${M.subLabel(p, subId)}`, box, { wide: true });
   const draw = async () => {
     const list = M.setupPhotos(p, subId);
+    const sources = p.timeline.filter((sid) => sid !== subId && M.setupPhotos(p, sid).length);
     box.replaceChildren(
       h('p', { class: 'muted small' }, '每個分項（每一面／每一軸）拍一張 UUT 與控制加速規的架設照，報告 6.1 Testing Setup 會自動帶入。可以多張。'),
       h('div', { class: 'thumbs' }, list.length ? await Promise.all(list.map((ph) => AR.thumb(p, ph, () => { draw(); AR.render(); })))
         : h('span', { class: 'muted small' }, '還沒有架設照。')),
-      h('div', { class: 'row' },
+      h('div', { class: 'row wrap' },
         h('button', { class: 'btn primary', onclick: async () => { const fs = await AR.pickFiles({ capture: 'environment' }); if (fs.length) { await AR.addPhotos(p, null, 'setup', fs, { subitemId: subId }); draw(); AR.render(); } } }, '📷 拍照'),
         h('button', { class: 'btn', onclick: async () => { const fs = await AR.pickFiles({ multiple: true }); if (fs.length) { await AR.addPhotos(p, null, 'setup', fs, { subitemId: subId }); draw(); AR.render(); } } }, '🖼 選照片'),
+        // 架設相同的分項（例如 +X、-X）：把另一個分項的架設照整組複製過來
+        sources.length ? h('button', { class: 'btn', onclick: async () => {
+          const labels = sources.map((sid) => `${M.subLabel(p, sid)}（${M.setupPhotos(p, sid).length} 張）`);
+          const pick = await AR.choose('從哪個分項複製架設照？（整組複製，之後可以個別刪除）', labels);
+          const sid = sources[labels.indexOf(pick)];
+          if (!sid) return;
+          const b = AR.busy('複製中…');
+          try { for (const x of M.setupPhotos(p, sid)) await AR.copyPhoto(p, x, { subitemId: subId }); }
+          catch (err) { b.close(); await AR.alert('複製失敗：' + err.message); return; }
+          b.close(); AR.save(); draw(); AR.render();
+        } }, '📋 從其他分項複製') : null,
         h('span', { class: 'grow' }),
         h('button', { class: 'btn ghost', onclick: () => m.close() }, '完成')));
   };

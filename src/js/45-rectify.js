@@ -1,7 +1,7 @@
 /* 45-rectify.js — 照片對正（透視校正）：拖動四個角對準機箱外框，拉正成長方形，
  * 讓報告照片整齊，③ 的裁切框在同角度的每張照片上位置也比較一致。
- * 幾何運算取自同作者的 doc-scanner（https://charlieshirley.github.io/doc-scanner/），只保留手動調整：
- * 拖動四個角（有放大鏡）、透視拉正、旋轉 90°；沒有自動偵測、濾鏡與證件比例。
+ * 幾何運算與自動抓邊框取自同作者的 doc-scanner（https://charlieshirley.github.io/doc-scanner/）：
+ * 打開時自動抓外框四個角，再拖動四個角（有放大鏡）微調、透視拉正、旋轉 90°；沒有濾鏡與證件比例。
  *
  * 原始照片不修改：對正結果另存一張，照片的 blobId／w／h 改指向對正後的圖，原圖與設定記在 ph.rectify：
  *   { origBlobId, origW, origH,
@@ -142,6 +142,234 @@ AR.rectify = (() => {
   }
   const safeRatio = (r) => (isFinite(r) && r > 0 ? r : 1);
 
+  /* ---------- 自動抓邊框（取自 doc-scanner：邊緣偵測 + Hough 直線 + 找最像外框的四邊形） ---------- */
+  const c2d = (c) => c.getContext('2d', { willReadFrequently: true });
+  const cl = clamp;
+  function shrink(src, sw, sh, tw, th) {
+    let c = src, w = sw, h = sh;
+    while (w > tw * 2 && h > th * 2) {
+      const n = mk(Math.round(w / 2), Math.round(h / 2)), x = n.getContext('2d');
+      x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, n.width, n.height);
+      if (c !== src) c.width = c.height = 0;
+      c = n; w = n.width; h = n.height;
+    }
+    const o = mk(tw, th), x = o.getContext('2d');
+    x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, h, 0, 0, tw, th);
+    if (c !== src) c.width = c.height = 0;
+    return o;
+  }
+
+
+  /* ---------- edge detection + Hough quad search ---------- */
+  function blur(a, w, h) {
+    const t = new Float32Array(a.length), o = new Float32Array(a.length);
+    for (let y = 0; y < h; y++) {
+      const r = y * w;
+      for (let x = 0; x < w; x++) {
+        const x1 = x > 0 ? x - 1 : 0, x2 = x > 1 ? x - 2 : 0, x3 = x < w - 1 ? x + 1 : w - 1, x4 = x < w - 2 ? x + 2 : w - 1;
+        t[r + x] = (a[r + x2] + 4 * a[r + x1] + 6 * a[r + x] + 4 * a[r + x3] + a[r + x4]) / 16;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const r = y * w, y1 = (y > 0 ? y - 1 : 0) * w, y2 = (y > 1 ? y - 2 : 0) * w, y3 = (y < h - 1 ? y + 1 : h - 1) * w, y4 = (y < h - 2 ? y + 2 : h - 1) * w;
+      for (let x = 0; x < w; x++) o[r + x] = (t[y2 + x] + 4 * t[y1 + x] + 6 * t[r + x] + 4 * t[y3 + x] + t[y4 + x]) / 16;
+    }
+    return o;
+  }
+  const angD = (a, b) => { const d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
+
+  function edges(src) {
+    const W = src.width, H = src.height, k = Math.min(1, 440 / Math.max(W, H));
+    const w = Math.max(16, Math.round(W * k)), h = Math.max(16, Math.round(H * k)), n = w * h;
+    const sm = shrink(src, W, H, w, h), d = c2d(sm).getImageData(0, 0, w, h).data;
+    const ch = [0, 1, 2].map(o => { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = d[i * 4 + o]; return blur(blur(a, w, h), w, h); });
+    const gx = new Float32Array(n), gy = new Float32Array(n), mag = new Float32Array(n);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x; let best = -1, bx = 0, by = 0;
+      for (const a of ch) {
+        const sx = a[i - w + 1] + 2 * a[i + 1] + a[i + w + 1] - a[i - w - 1] - 2 * a[i - 1] - a[i + w - 1];
+        const sy = a[i + w - 1] + 2 * a[i + w] + a[i + w + 1] - a[i - w - 1] - 2 * a[i - w] - a[i - w + 1];
+        const m = sx * sx + sy * sy; if (m > best) { best = m; bx = sx; by = sy; }
+      }
+      gx[i] = bx; gy[i] = by; mag[i] = Math.sqrt(best);
+    }
+    const nms = new Float32Array(n), hist = new Uint32Array(2048); let cnt = 0;
+    for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x, m = mag[i]; if (m < 4) continue;
+      const ax = Math.abs(gx[i]), ay = Math.abs(gy[i]); let n1, n2;
+      if (ay <= ax * 0.4142) { n1 = mag[i - 1]; n2 = mag[i + 1]; }
+      else if (ay >= ax * 2.4142) { n1 = mag[i - w]; n2 = mag[i + w]; }
+      else if ((gx[i] > 0) === (gy[i] > 0)) { n1 = mag[i - w - 1]; n2 = mag[i + w + 1]; }
+      else { n1 = mag[i - w + 1]; n2 = mag[i + w - 1]; }
+      if (m >= n1 && m > n2) { nms[i] = m; hist[Math.min(2047, m | 0)]++; cnt++; }
+    }
+    let hi = 2047, acc = 0;
+    for (let v = 2047; v >= 0; v--) { acc += hist[v]; if (acc >= cnt * 0.12) { hi = v; break; } }
+    hi = cl(hi, 30, 64); const lo = hi * 0.45; /* capped so a faint page border still counts next to dark text */
+    const E = new Uint8Array(n), ori = new Float32Array(n), st = [];
+    for (let i = 0; i < n; i++) {
+      if (E[i] || nms[i] < hi) continue;
+      E[i] = 1; st.push(i);
+      while (st.length) {
+        const j = st.pop();
+        for (const o of [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1]) { const q = j + o; if (!E[q] && nms[q] >= lo) { E[q] = 1; st.push(q); } }
+      }
+    }
+    for (let i = 0; i < n; i++) if (E[i]) { let a = Math.atan2(gy[i], gx[i]); if (a < 0) a += Math.PI; if (a >= Math.PI) a -= Math.PI; ori[i] = a; }
+    return { w, h, E, ori, kx: W / w, ky: H / h, W, H };
+  }
+
+  function hough(G) {
+    const { w, h, E, ori } = G, NT = 180, diag = Math.ceil(Math.hypot(w, h)), NR = 2 * diag + 2;
+    const cs = new Float32Array(NT), sn = new Float32Array(NT);
+    for (let t = 0; t < NT; t++) { cs[t] = Math.cos(t * Math.PI / NT); sn[t] = Math.sin(t * Math.PI / NT); }
+    const acc = new Float32Array(NT * NR);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x; if (!E[i]) continue;
+      const t0 = Math.round(ori[i] * NT / Math.PI);
+      for (let dt = -5; dt <= 5; dt++) {
+        const t = (t0 + dt + 2 * NT) % NT, r = x * cs[t] + y * sn[t] + diag, r0 = Math.floor(r), f = r - r0;
+        acc[t * NR + r0] += 1 - f; acc[t * NR + r0 + 1] += f;
+      }
+    }
+    const minV = Math.max(12, 0.09 * Math.min(w, h)), pk = [];
+    for (let t = 0; t < NT; t++) for (let r = 1; r < NR - 1; r++) {
+      const i = t * NR + r, v = acc[i]; if (v < minV) continue;
+      let ok = true;
+      for (let dt = -1; dt <= 1 && ok; dt++) for (let dr = -1; dr <= 1; dr++) {
+        if (!dt && !dr) continue; const tt = t + dt; if (tt < 0 || tt >= NT) continue;
+        const u = acc[tt * NR + r + dr]; if (u > v || (u === v && tt * NR + r + dr < i)) { ok = false; break; }
+      }
+      if (ok) pk.push({ th: t * Math.PI / NT, r: r - diag, v });
+    }
+    pk.sort((a, b) => b.v - a.v);
+    const L = [];
+    for (const p of pk) {
+      if (L.length >= 30) break;
+      if (L.some(q => { const d = Math.abs(p.th - q.th); return d < 0.06 ? Math.abs(p.r - q.r) < 4 : d > Math.PI - 0.06 ? Math.abs(p.r + q.r) < 4 : false; })) continue;
+      L.push(p);
+    }
+    return L.map(p => ({ ...p, c: Math.cos(p.th), s: Math.sin(p.th), b: 0 }));
+  }
+
+  function detect(src) {
+    const G = edges(src), { w, h, E, ori } = G, mn = Math.min(w, h);
+    const lines = hough(G).concat([
+      { th: 0, r: 0 }, { th: 0, r: w - 1 }, { th: Math.PI / 2, r: 0 }, { th: Math.PI / 2, r: h - 1 }
+    ].map(l => ({ ...l, c: Math.cos(l.th), s: Math.sin(l.th), b: 1, v: 0 })));
+    const X = (a, b) => { const det = a.c * b.s - a.s * b.c; if (Math.abs(det) < 1e-6) return null; return { x: (a.r * b.s - a.s * b.r) / det, y: (a.c * b.r - a.r * b.c) / det }; };
+    const cx = w / 2, cy = h / 2, P = [];
+    for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+      const a = lines[i], b = lines[j];
+      if (angD(a.th, b.th) > 0.55) continue;
+      const da = cx * a.c + cy * a.s - a.r; let db = cx * b.c + cy * b.s - b.r;
+      if (a.c * b.c + a.s * b.s < 0) db = -db;
+      if (Math.abs(da - db) < 0.12 * mn) continue;
+      P.push([i, j]);
+    }
+    const sup = (p, q, l) => {
+      if (l.b) return 0.45;
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy), st = Math.max(6, Math.floor(len / 2));
+      let hit = 0, tot = 0;
+      for (let k = 0; k <= st; k++) {
+        const t = 0.04 + 0.92 * k / st, x = p.x + dx * t, y = p.y + dy * t;
+        if (x < 1 || y < 1 || x > w - 2 || y > h - 2) continue;
+        tot++;
+        for (const o of [0, -1, 1, -2, 2]) {
+          const xi = Math.round(x + l.c * o), yi = Math.round(y + l.s * o);
+          if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+          const i = yi * w + xi;
+          if (E[i] && angD(ori[i], l.th) < 0.35) { hit++; break; }
+        }
+      }
+      return tot > st * 0.5 ? hit / tot : 0;
+    };
+    /* does the side's line run on past its corners? then it is part of something larger */
+    const ext = (p, q, l) => {
+      if (l.b) return 0;
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len, e = Math.min(0.15 * len, 0.1 * mn);
+      let r = 0;
+      for (const [o, sgn] of [[q, 1], [p, -1]]) {
+        let hit = 0, tot = 0;
+        for (let t = 3; t <= e; t += 1.5) {
+          const x = o.x + ux * t * sgn, y = o.y + uy * t * sgn;
+          if (x < 1 || y < 1 || x > w - 2 || y > h - 2) continue;
+          tot++;
+          for (const off of [0, -1, 1, -2, 2]) {
+            const i = Math.round(y + l.s * off) * w + Math.round(x + l.c * off);
+            if (E[i] && angD(ori[i], l.th) < 0.35) { hit++; break; }
+          }
+        }
+        if (tot >= 3) r += hit / tot;
+      }
+      return r / 2;
+    };
+    const cand = [];
+    const mx = 0.04 * Math.max(w, h);
+    for (let a = 0; a < P.length; a++) for (let b = a + 1; b < P.length; b++) {
+      const [i1, i2] = P[a], [j1, j2] = P[b];
+      if (i1 === j1 || i1 === j2 || i2 === j1 || i2 === j2) continue;
+      const A = lines[i1], B = lines[i2], C = lines[j1], D = lines[j2];
+      if (A.b + B.b + C.b + D.b > 2) continue;
+      if (angD(A.th, C.th) < 0.6) continue;
+      const pts = [X(A, C), X(C, B), X(B, D), X(D, A)];
+      if (pts.some(p => !p || p.x < -mx || p.y < -mx || p.x > w - 1 + mx || p.y > h - 1 + mx)) continue;
+      let area = 0, sg = 0, ok = true;
+      for (let k = 0; k < 4 && ok; k++) {
+        const p = pts[k], q = pts[(k + 1) % 4], r = pts[(k + 2) % 4];
+        area += p.x * q.y - q.x * p.y;
+        const ux = q.x - p.x, uy = q.y - p.y, vx = r.x - q.x, vy = r.y - q.y, lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+        if (lu < 0.1 * mn) { ok = false; break; }
+        const cr = (ux * vy - uy * vx) / (lu * lv);
+        if (Math.abs(cr) < 0.34) ok = false; /* corner angle outside ~20..160 degrees */
+        if (!sg) sg = Math.sign(cr); else if (Math.sign(cr) !== sg) ok = false;
+      }
+      if (!ok) continue;
+      const af = Math.abs(area) / 2 / (w * h);
+      if (af < 0.04) continue;
+      const sides = [[pts[0], pts[1], C], [pts[1], pts[2], B], [pts[2], pts[3], D], [pts[3], pts[0], A]];
+      let sl = 0, ss = 0, mf = 1;
+      for (const [p, q, l] of sides) { const f = sup(p, q, l), len = Math.hypot(q.x - p.x, q.y - p.y); sl += len; ss += f * len; if (f < mf) mf = f; }
+      if (mf < 0.25) continue;
+      const s = ss / sl, ex = sides.reduce((a, [p, q, l]) => a + ext(p, q, l), 0) / 4;
+      // autoreport：拍的是整台機箱（照片主體），比文件更偏好「大、靠近畫面中央」的框，避免抓到夾具木條、散熱片、台面邊緣
+      const qcx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4, qcy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4;
+      const cd = Math.hypot((qcx - w / 2) / w, (qcy - h / 2) / h) / 0.7071;
+      const score = s ** 3 * (0.4 + 0.6 * mf) * af * (1 - 0.6 * ex) * (1 - 0.7 * Math.min(1, cd));
+      cand.push({ score, s, mf, af, ex, pts, nb: A.b + B.b + C.b + D.b });
+    }
+    if (!cand.length) return null;
+    /* a document's own boxes (photo, header band) form inner rectangles: step out to a
+       clearly larger, well-supported quad that contains the best one */
+    const inQ = (P, q) => {
+      let a = 0; for (let k = 0; k < 4; k++) a += P[k].x * P[(k + 1) % 4].y - P[(k + 1) % 4].x * P[k].y;
+      const sg = Math.sign(a);
+      for (let k = 0; k < 4; k++) {
+        const u = P[k], v = P[(k + 1) % 4], l = Math.hypot(v.x - u.x, v.y - u.y);
+        if (sg * ((v.x - u.x) * (q.y - u.y) - (v.y - u.y) * (q.x - u.x)) / l < -2) return false;
+      }
+      return true;
+    };
+    let cur = cand.reduce((a, b) => b.score > a.score ? b : a);
+    for (let it = 0; it < 4; it++) {
+      let nx = null;
+      for (const c of cand) if (c.af > cur.af * 1.03 && c.af < cur.af * 2.5 && c.s >= 0.8 && c.mf >= 0.6 && c.score >= cur.score * 0.6 && (!nx || c.score > nx.score) && cur.pts.every(p => inQ(c.pts, p))) nx = c;
+      if (!nx) break;
+      cur = nx;
+    }
+    const res = order(cur.pts.map(p => ({ x: cl((p.x + 0.5) * G.kx - 0.5, 0, G.W), y: cl((p.y + 0.5) * G.ky - 0.5, 0, G.H) })));
+    res.borders = cur.nb;   // 有幾條邊其實是照片邊緣（不是真的外框）
+    return res;
+  }
+  /** 在工作畫布上找外框四個角（像素座標，左上、右上、右下、左下）；找不到回傳 null */
+  function autoQuad(src) {
+    let q = null;
+    try { q = detect(src); } catch (e) { console.warn(e); return null; }
+    // 兩條以上的邊落在照片邊緣＝其實沒抓到外框（例如拍到整個震動台），當成找不到，讓使用者自己拖
+    if (!q || q.borders >= 2) return null;
+    return q.map((c) => ({ x: c.x, y: c.y }));
+  }
+
   /* ---------- 資料 ---------- */
 
   /** 同一個清單項目已對正過的另一張照片（基準照片優先）：新照片預設沿用它的四個角、長寬比、旋轉 */
@@ -223,6 +451,18 @@ AR.rectify = (() => {
     const sib = sibling(p, ph);
     const init = ph.rectify || (sib && sib.rectify) || null;
     const S = { q: toPx(init ? init.q : inset(0.08), W, H), rot: init ? init.rot || 0 : 0, mode: sib ? 'keep' : 'auto', act: -1, drag: null };
+    // 還沒對正過的照片：先自動抓外框；抓不到才沿用同項目已對正照片的四個角，再不行用預設方框
+    const msg = h('div', { class: 'small' });
+    const say = (text, ok) => { msg.textContent = text; msg.className = 'small ' + (ok ? 'ok-text' : 'warn-text'); };
+    const runDetect = (fallback) => {
+      const q = autoQuad(work);
+      if (q) { S.q = q; say('✓ 已自動抓到邊框，請確認四個角；不準的話直接拖動圓點調整。', true); return true; }
+      if (fallback) S.q = fallback;
+      say(fallback === sibQ && sibQ ? '找不到明顯的邊框，先沿用同項目上一張對正照片的位置，請拖動四個角調整。' : '找不到明顯的邊框，請手動拖動四個角。', false);
+      return false;
+    };
+    const sibQ = sib && sib.rectify ? toPx(sib.rectify.q, W, H) : null;
+    if (!ph.rectify) runDetect(sibQ || toPx(inset(0.08), W, H));
     const ratioOf = () => (S.mode === 'keep' && sib ? sib.rectify.ratio : safeRatio(estRatio(order(S.q), W, H)));
 
     const view = h('canvas', { class: 'rect-view' });
@@ -327,13 +567,16 @@ AR.rectify = (() => {
     }
     const title = M.photoLabel(p, ph);
     const body = h('div', null,
-      h('p', { class: 'muted small', style: 'margin-top:0' }, '拖動四個圓點，對準機箱外框的四個角。原始照片會保留，之後可以重新調整或取消對正。'),
+      h('p', { class: 'muted small', style: 'margin-top:0' }, '系統會先自動抓機箱外框，不準的地方拖動四個圓點，對準機箱外框的四個角。原始照片會保留，之後可以重新調整或取消對正。'),
       stage,
       h('div', { class: 'row wrap' },
         sib ? h('label', null, '長寬比', AR.select([
           { value: 'keep', label: `沿用同項目已對正的照片（${sib.rectify.ratio.toFixed(2)}）` },
           { value: 'auto', label: '依四個角自動推算' }], S.mode, (v) => { S.mode = v; preview(); })) : null,
+        h('button', { class: 'btn small', onclick: () => { const b = AR.busy('抓邊框中…'); setTimeout(() => { try { runDetect(null); } finally { b.close(); } paint(); preview(); }, 30); } }, '🔍 自動抓邊框'),
+        sibQ ? h('button', { class: 'btn small ghost', onclick: () => { S.q = sibQ.map((c) => ({ ...c })); say('已改用同項目上一張對正照片的四個角。', true); paint(); preview(); } }, '沿用上一張的位置') : null,
         h('button', { class: 'btn small', onclick: () => { S.rot = (S.rot + 1) % 4; preview(); } }, '↻ 旋轉 90°')),
+      msg,
       h('div', { class: 'muted small' }, '預覽'), prev, info,
       h('div', { class: 'row end wrap' },
         ph.rectify ? h('button', { class: 'btn danger', onclick: undoNow }, '取消對正（回到原始照片）') : null,
@@ -358,5 +601,5 @@ AR.rectify = (() => {
     return result;
   }
 
-  return { open, apply, remove, order, estRatio, homog, warp, outSize };
+  return { open, apply, remove, order, estRatio, homog, warp, outSize, autoQuad };
 })();

@@ -11,7 +11,7 @@
  *             subitems: [{ id, axis, dir, name, en, short, setup }] }],
  *   timeline: [subitemId, ...],                             // 分項實際執行順序
  *   nodes: [{ id, after: subitemId|null, createdAt }],      // 拍照節點；after=null 為「測試前」
- *   checklist: [{ id, name, en?, kind:'angle'|'part'|'unsorted', enabled }],
+ *   checklist: [{ id, name, en?, kind:'angle'|'part'|'record'|'unsorted', enabled }],   // record＝測試過程紀錄：每個節點都可以拍，不放進報告
  *   photos: [{ id, nodeId, itemId, blobId, w, h, takenAt, by, note }],
  *            // 架設照（報告 6.1）：nodeId=null, itemId='setup', subitemId
  *            // 對正過的照片多一個 rectify：{ origBlobId, origW, origH, q, ratio, rot }，blobId/w/h 是對正後的圖（見 45-rectify.js）
@@ -41,6 +41,9 @@ AR.model = (() => {
   const D = AR.DEFAULTS;
   const SCHEMA = 2;
 
+  /** 測試過程紀錄：拍照方式跟其他項目一樣，但不算進清單完成數、不放進報告（只當測試過程的紀錄） */
+  const RECORD_ITEM = () => ({ id: 'record', name: '測試過程紀錄（不放進報告）', kind: 'record', enabled: true });
+
   function newProject(name = '新測試案') {
     const groupId = AR.uid('g_');
     return {
@@ -50,6 +53,7 @@ AR.model = (() => {
       checklist: [
         ...D.angles.map((a) => ({ id: a.id, name: a.name, en: a.en, kind: 'angle', enabled: true })),
         ...D.parts.map((n) => ({ id: AR.uid('c_'), name: n, kind: 'part', enabled: true })),
+        RECORD_ITEM(),
         { id: 'unsorted', name: '未分類（整批上傳）', kind: 'unsorted', enabled: true },
       ],
       photos: [], accels: [], regions: [], regionOverrides: {}, alignRefs: {}, alignments: {}, assignments: {}, verdicts: {}, subNotes: {}, issues: [], responses: [],
@@ -167,6 +171,10 @@ AR.model = (() => {
       const lib = libOf(t.libKey) || D.testLibrary.find((x) => x.kind === t.kind) || D.testLibrary[0];
       for (const k of ['sheet', 'purpose', 'spec', 'profile', 'level', 'equipment', 'tools']) if (t[k] === undefined) t[k] = lib[k];
       for (const s of t.subitems) if (old || !s.en) relabel(s, t.kind);
+    }
+    if (p.checklist && !p.checklist.some((c) => c.id === 'record')) {
+      const ui = p.checklist.findIndex((c) => c.kind === 'unsorted');
+      p.checklist.splice(ui >= 0 ? ui : p.checklist.length, 0, RECORD_ITEM());
     }
     for (const c of p.checklist || []) if (c.kind === 'angle' && !c.en) c.en = (D.angles.find((a) => a.id === c.id) || {}).en || c.name;
     for (const iss of p.issues || []) {

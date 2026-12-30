@@ -117,7 +117,7 @@ AR.views.setup = async (p) => {
         const first = M.sortedNodes(p)[0];
         p.photos.forEach((x) => { if (x.itemId === 'accel' && x.accelId === a.id) { x.itemId = 'unsorted'; x.nodeId = first.id; delete x.accelId; delete x.testId; } });
         p.regions.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
-        p.responses.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
+        p.responses.forEach((x) => { x.accelIds = M.responseAccels(x).filter((id) => id !== a.id); delete x.accelId; });
         p.accels = p.accels.filter((x) => x !== a); rerender();
       } }, '刪除'));
   };

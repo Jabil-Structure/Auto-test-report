@@ -509,7 +509,7 @@ AR.report = (() => {
     };
     for (const s of subs) {
       const sps = M.setupPhotos(p, s.id).map((ph) => () => photoPic(ctx, ph, null, MAX_SIDE.wide));
-      const waves = p.responses.filter((x) => x.include !== false && x.testId === t.id && x.subitemId === s.id && !x.accelId).map((x) => () => responsePic(ctx, x));
+      const waves = p.responses.filter((x) => x.include !== false && x.testId === t.id && x.subitemId === s.id && M.responsePlace(p, x) === 'input').map((x) => () => responsePic(ctx, x));
       await setupRow(s.setup || s.en, sps, waves);
     }
     gap();
@@ -519,11 +519,12 @@ AR.report = (() => {
 
     /* 7. Accelerometer Setup and Responses */
     heading('7. Accelerometer Setup and Responses');
-    subhead('7.1 Accelerometer Setup & Responses');
-    put(ws, r, 2, 'Face/Axial', HEAD); put(ws, r, 3, 'Accelerometer Setup', HEAD, r, 8); put(ws, r, 9, 'Response', HEAD, r, LAST); r++;
+    subhead('7.1 Accelerometer Setup');
+    put(ws, r, 2, 'Location', HEAD); put(ws, r, 3, 'Accelerometer Setup', HEAD, r, 8); put(ws, r, 9, 'Close-up', HEAD, r, LAST); r++;
     // 每顆加速規一列（控制加速規排最後）：
     //   ③ 有框指定給它 → 測試前母圖用紅色橢圓標出位置，箭頭指向特寫（有加速規照就用照片，沒有就從母圖裁切）
-    //   加速規照：這個測項另外拍的優先，沒拍用全部測項共用的；第一張當特寫，其餘往下排
+    //   加速規照：這個測項另外拍的優先，沒拍用全部測項共用的；第一張當特寫，其餘放右欄
+    //   響應圖不放這裡：一張圖常有好幾顆加速規，放 7.2 依面／軸分節
     const accels = M.accelList(p);
     const accelNode = a.before || (M.sortedNodes(p)[0] || {}).id;
     for (const acc of accels) {
@@ -543,17 +544,43 @@ AR.report = (() => {
         ctx.cache.set(key, out);
         return out;
       });
-      shots.filter((x) => x !== close).forEach((x) => left.push(() => photoPic(ctx, x, null, MAX_SIDE.wide)));
-      const resp = p.responses.filter((x) => x.include !== false && x.accelId === acc.id && (!x.testId || x.testId === t.id)).map((x) => () => responsePic(ctx, x));
-      await setupRow(acc.note ? `${acc.name}\n(${acc.note})` : acc.name, left, resp);
+      const rest = shots.filter((x) => x !== close).map((x) => () => photoPic(ctx, x, null, MAX_SIDE.wide));
+      if (!left.length && rest.length) left.push(rest.shift());
+      await setupRow(acc.note ? `${acc.name}\n(${acc.note})` : acc.name, left, rest);
     }
-    const others = p.responses.filter((x) => x.include !== false && x.testId === t.id && !x.subitemId && !x.accelId);
-    for (let k = 0; k < others.length; k += 2) {
-      const pair = others.slice(k, k + 2).map((x) => () => responsePic(ctx, x));
-      await setupRow('Response', pair.slice(0, 1), pair.slice(1));
+    if (!accels.length) await setupRow('', [], []);
+    gap();
+
+    // 7.2 G-sensor measurement results：每個面／軸一小節（照時間軸順序），放勾了量測加速規的響應圖，圖下寫包含哪幾顆
+    subhead('7.2 G-sensor measurement results');
+    const accName = (id) => ((p.accels || []).find((x) => x.id === id) || {}).name;
+    const bigChart = async (x) => {
+      const pic = await responsePic(ctx, x);
+      if (!pic) return;
+      const sz = fit(pic.w, pic.h, contentW - 8, 520);
+      place(ws, cols, pic, xB + (contentW - sz.w) / 2, r, 4, sz);
+      ws.getRow(r).height = pxToPt(sz.h + 8); r++;
+      const names = M.responseAccels(x).map(accName).filter(Boolean);
+      const cap = [names.length ? `Accelerometers: ${names.join(', ')}` : '', x.caption || ''].filter(Boolean).join('  |  ');
+      if (cap) { put(ws, r, 2, cap, { font: F(10, { color: { argb: 'FF333333' } }), align: { horizontal: 'center', vertical: 'top', wrapText: true } }, r, LAST); ws.getRow(r).height = textHeight(cap, 110); r++; }
+    };
+    const noChart = () => { put(ws, r, 2, '(No response chart assigned.)', { font: F(11, { italic: true, color: { argb: GRAY } }) }, r, LAST); r++; };
+    let k72 = 0;
+    for (const s of subs) {
+      gap();
+      subhead(`7.2.${++k72} ${s.setup || s.short} ${t.kind === 'vib' ? 'vibration' : 'shock'}`);
+      const list = p.responses.filter((x) => x.include !== false && x.testId === t.id && x.subitemId === s.id && M.responsePlace(p, x) === 'gsensor');
+      if (!list.length) noChart();
+      for (const x of list) await bigChart(x);
     }
-    if (!accels.length && !others.length) await setupRow('', [], []);
+    const others = p.responses.filter((x) => x.include !== false && x.testId === t.id && M.responsePlace(p, x) === 'other');
+    if (others.length) {
+      gap();
+      subhead(`7.2.${++k72} Other responses`);
+      for (const x of others) await bigChart(x);
+    }
     gap(2);
+
 
     /* 8. Testing Detail Results, Issues and Defects Record */
     heading('8. Testing Detail Results, Issues and Defects Record');

@@ -127,7 +127,7 @@ AR.demo = (() => {
   async function addResponse(p, blob, name, extra) {
     const blobId = await AR.store.putBlob(blob);
     const { w, h } = await AR.img.sizeOfBlob(blob);
-    p.responses.push({ id: AR.uid('rs_'), blobId, w, h, name, source: 'DEMO_response.docx', testId: '', subitemId: '', accelId: '', caption: '', include: true, ...extra });
+    p.responses.push({ id: AR.uid('rs_'), blobId, w, h, name, source: 'DEMO_response.docx', testId: '', subitemId: '', accelIds: [], caption: '', include: true, ...extra });
   }
 
   async function create(onProgress = () => {}) {
@@ -199,13 +199,15 @@ AR.demo = (() => {
     for (const s of M.allSubitems(p)) p.verdicts[s.id] = 'pass';
     p.verdicts[sub(sq, '-X')] = 'defect';
 
-    // 響應圖：每個分項一張輸入波形（6.1），加速規一張響應（7.1）
+    // 響應圖：每個分項一張控制加速規的輸入波形（6.1）＋一張量測加速規的響應（兩顆畫在同一張，7.2）
     onProgress('產生示範響應圖');
     let seed = 1;
     for (const t of [rv, sq, sn]) {
-      for (const s of t.subitems) await addResponse(p, await drawResponse(`${t.name} ${s.short}`, t.kind, seed++), `image${seed}.png`, { testId: t.id, subitemId: s.id });
+      for (const s of t.subitems) {
+        await addResponse(p, await drawResponse(`${t.name} ${s.short} input`, t.kind, seed++), `image${seed}.png`, { testId: t.id, subitemId: s.id, accelIds: [aCtl.id] });
+        await addResponse(p, await drawResponse(`${t.name} ${s.short} ACC-1 / ACC-2`, t.kind, seed + 50), `acc${seed}.png`, { testId: t.id, subitemId: s.id, accelIds: [aFan.id, aFront.id] });
+      }
     }
-    await addResponse(p, await drawResponse('ACC-1 response', 'shock', 99), 'acc1.png', { testId: sq.id, accelId: aFan.id });
     p.config.torque = 'MB, HDD BP | 6\nTop cover | 6\nScrew of HSK | 9.2';
     await AR.store.putProject(p);
     return p;

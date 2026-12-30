@@ -30,7 +30,8 @@
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
  *   issues: [{ id, no, subitemId, part, title, desc, severity, status, defectNo, checkItem,
  *              rootCause, suggestion, solution, verifyResult, foundNodeId, refs:[{photoId, regionId}] }],
- *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelId, caption, include }],  // accelId＝accels[].id
+ *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelIds:[accels[].id], caption, include }],
+ *            // 放報告哪裡見 responsePlace：有分項且只勾控制加速規（或沒勾）→ 6.1 Input Waveforms；有分項且勾了量測加速規 → 7.2 G-sensor measurement results
  *   checkItems: '每行一項，## 開頭為分組',                    // 報告 8.1 檢查清單（全案共用）
  *   config: { table, torque },                              // 報告 4.1、4.2（從 Excel 貼上的表格文字）
  * }
@@ -198,6 +199,10 @@ AR.model = (() => {
         const rg = (p.regions || []).find((x) => x.id === r.accelId);
         r.accelId = rg ? rg.accelId : '';
       }
+      // 一張響應圖可以有好幾顆加速規（同一張圖畫了好幾條線）：accelId → accelIds
+      if (!Array.isArray(r.accelIds)) r.accelIds = r.accelId ? [r.accelId] : [];
+      delete r.accelId;
+      r.accelIds = r.accelIds.filter((id, k, all) => p.accels.some((a) => a.id === id) && all.indexOf(id) === k);
     }
     p.subNotes = p.subNotes || {};
     p.alignRefs = p.alignRefs || {};
@@ -262,6 +267,40 @@ AR.model = (() => {
   const accelPhotos = (p, accelId, testId = '') => p.photos.filter((ph) => ph.itemId === 'accel' && ph.accelId === accelId && (ph.testId || '') === (testId || ''));
   /** 報告某個測項要用的加速規照片：這個測項另外拍了就用它的，沒拍用共用的 */
   const accelPhotosFor = (p, accelId, testId) => { const own = accelPhotos(p, accelId, testId); return own.length ? own : accelPhotos(p, accelId, ''); };
+  /* ---------- 響應圖 ---------- */
+  /** 響應圖勾了哪些加速規（舊資料只有 accelId 也能用） */
+  const responseAccels = (r) => (Array.isArray(r.accelIds) ? r.accelIds : r.accelId ? [r.accelId] : []);
+  /** 響應圖放報告哪裡：
+   *  input  ＝ 6.1 Input Waveforms（有分項，只勾控制加速規或沒勾）
+   *  gsensor＝ 7.2 G-sensor measurement results 該分項的小節（有分項，勾了量測加速規）
+   *  other  ＝ 7.2 最後的 Other responses（有測項、沒分項）
+   *  none   ＝ 未指定測項，不放進報告 */
+  const responsePlace = (p, r) => {
+    if (!r.testId) return 'none';
+    const measure = responseAccels(r).filter((id) => { const a = (p.accels || []).find((x) => x.id === id); return a && !a.control; });
+    if (!r.subitemId) return 'other';
+    return measure.length ? 'gsensor' : 'input';
+  };
+  /** 依檔名猜：測項（shock／vib 字樣）、分項（FR、RL、TB、Top、Bottom…）、加速規（檔名有 control＝控制加速規，否則＝全部量測加速規） */
+  function guessResponse(p, fileName) {
+    const nm = String(fileName || '').toLowerCase().replace(/\.[a-z0-9]+$/, '');
+    const tok = nm.split(/[^a-z0-9]+/).filter(Boolean);
+    const has = (...w) => w.some((x) => tok.includes(x));
+    const isShock = /shock|衝擊|half/.test(nm), isVib = /vib|震動|振動|sweep|random|psd|sine/.test(nm) && !isShock;
+    const t = p.tests.find((x) => (isShock && x.kind === 'shock') || (isVib && x.kind === 'vib'));
+    const out = { testId: t ? t.id : '', subitemId: '', accelIds: [] };
+    if (t) {
+      let dir = '';
+      if (t.kind === 'vib') dir = has('fr', 'rf', 'front', 'rear', 'x') ? 'X' : has('lr', 'rl', 'left', 'right', 'y') ? 'Y' : has('tb', 'bt', 'top', 'bottom', 'z') ? 'Z' : '';
+      else dir = has('top') ? '+Z' : has('bottom', 'bot') ? '-Z' : has('front') ? '+X' : has('rear', 'back') ? '-X' : has('right') ? '+Y' : has('left') ? '-Y' : '';
+      const s = dir && t.subitems.find((x) => x.dir === dir);
+      if (s) out.subitemId = s.id;
+    }
+    const ctrl = /control|ctrl/.test(nm);
+    out.accelIds = (p.accels || []).filter((a) => !!a.control === ctrl).map((a) => a.id);
+    return out;
+  }
+
   /** 照片的中文說明（照片檢視、對正畫面的標題） */
   const photoLabel = (p, ph) => {
     if (ph.itemId === 'setup') return `架設照｜${subLabel(p, ph.subitemId)}`;
@@ -459,6 +498,6 @@ AR.model = (() => {
     photosOf, primaryPhoto, setupPhotos, regionRect, regionRefRect, isOverridden, alignRef, alignmentOf, alignedRect, forgetAlignment,
     suggestAssignment, assignment, assignmentWarnings,
     issuesOf, verdictWarning, verdictEn, testStatus, testProgress, renumberIssues, issueTag, parseTable, parseCheckItems,
-    history, merge, newAccel, accelList, accelPhotos, accelPhotosFor, photoLabel,
+    history, merge, newAccel, accelList, accelPhotos, accelPhotosFor, photoLabel, responseAccels, responsePlace, guessResponse,
   };
 })();

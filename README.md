@@ -21,7 +21,7 @@
 |---|---|
 | Cover | 標誌、報告標題、`{Project} @ {Phase}`、測項清單 |
 | Summary | 各測項的 Sequence、Progress、Status（Pass／Defect／Fail）、日期，Overall Progress 公式 |
-| 每個測項一頁 | 1. Purposes、2. Specification（Profile 表）、3. Lab & Equipment、4. Configurations（配置表、扭力表、4.3 測試前照片）、5. Results Summary（逐分項判定表）、6. Testing Setup（架設照＋輸入波形）、7. Accelerometer Setup（紅色橢圓＋箭頭特寫＋響應圖）、8. Testing Detail Results（8.1 檢查表、8.3 測試後照片） |
+| 每個測項一頁 | 1. Purposes、2. Specification（Profile 表）、3. Lab & Equipment、4. Configurations（配置表、扭力表、4.3 測試前照片）、5. Results Summary（逐分項判定表）、6. Testing Setup（架設照＋輸入波形）、7. Accelerometer Setup and Responses（7.1 每顆加速規的位置：紅色橢圓＋箭頭特寫；7.2 G-sensor measurement results：每面／每軸一小節放響應圖）、8. Testing Detail Results（8.1 檢查表、8.3 測試後照片） |
 | Issue Lists | 問題清單，`#01` 連到問題頁 |
 | #01、#02… | 每個問題一頁：SKU、零件、測項、面／軸、描述、照片、Root Cause、對策、驗證結果 |
 
@@ -45,7 +45,7 @@
 | ③ 框選裁切 | 在基準照片（預設最早的測試前照片）上畫框，每個框是一個零件特寫；框可指定為某顆加速規，報告 7.1 會在大圖上畫紅色橢圓與箭頭指向那顆加速規的特寫照片。其他照片按「對齊到基準照片」，拖曳、縮放、旋轉到和半透明的基準照片重疊，框就自動對上 | 4.3、8.3、7.1 |
 | ④ 照片回顧 | 依時間軸比對同一角度或零件，找出問題是哪個階段產生的 | － |
 | ⑤ 問題與判定 | 逐分項判定（Pass／Defect／Fail／依風險跳過）、功能檢查與備註；問題紀錄（英文）可指定對應的 8.1 檢查項目 | 5.1、8.1、Issue Lists、#01… |
-| ⑥ 響應圖 | 上傳實驗室的響應 Word 檔，抽出圖片後指定到分項（6.1 輸入波形）或加速規（7.1 響應） | 6.1、7.1 |
+| ⑥ 響應圖 | 上傳實驗室的響應 Word 檔，抽出圖片，依檔名預選測項、面／軸與加速規（RL、FR、TB、Top、Bottom…；檔名有 control＝控制加速規），選錯可改。每張圖選分項並勾這張圖有哪些加速規（可複選）：只勾控制加速規或沒勾的放 6.1 Input Waveforms，勾了量測加速規的放 7.2 該面／軸的小節 | 6.1、7.2 |
 | ⑦ 產生報告 | 每個測項各自確認測試前／後照片（預設：最一開始的測試前照片／全部測項做完後的照片；測項有問題紀錄時，預設改用最早發生問題的分項做完後拍的那組；都可以各自改選）、勾選要放的照片、報告設定（標誌、頁尾），產生 Excel | 全部 |
 
 ## 從第一版升級
@@ -108,6 +108,7 @@ python build.py
 - 測試過程紀錄：`checklist` 裡 `{ id:'record', kind:'record' }`（舊專案開啟時自動補上），每個拍照節點最下面都有這一區，拍法跟其他項目一樣，但不算清單完成數、不放進報告，只當測試過程的紀錄；要放進報告就移動到正式項目。
 - 自訂母圖角度：`checklist` 裡 `kind:'angle', custom:true` 的項目（id 以 `ang_c_` 開頭），在 ① 拍照清單新增、改名、刪除；排在選定的母圖後面，拍照清單、③ 與報告 System views 都照這個順序。刪除時照片移到未分類、畫在上面的框一起刪除。機種清單會記住自訂母圖與它的位置。
 - 加速規清單在 `accels`（所有測項共用）。加速規照不屬於拍照節點：`nodeId=null, itemId='accel', accelId, testId`（`''`＝全部測項共用）。報告 7.1 每顆一列，控制加速規排最後；某個測項另外拍了就用它的照片，沒拍用共用的。③ 的框以 `accelId` 指定是哪顆加速規，報告在測試前母圖上畫紅色橢圓，箭頭指向第一張加速規照（沒有照片才從母圖裁切）。舊資料勾了加速規的框，`migrate` 會轉成清單（id＝`'a_' + 框的 id`，兩台裝置各自升級後合併不會重複）。
+- 響應圖 `responses[].accelIds`（一張圖可有多顆加速規；舊資料的 `accelId` 由 `migrate` 轉成陣列）。放報告哪裡由 `AR.model.responsePlace` 決定：有分項、只勾控制加速規或沒勾 → 6.1 Input Waveforms；有分項、勾了量測加速規 → 7.2 該分項的小節（小節標題「Top shock」「Front-Rear vibration」，照時間軸順序；圖下寫 Accelerometers: …）；有測項沒分項 → 7.2 最後的 Other responses。檔名預選見 `AR.model.guessResponse`。
 - 每個測項（報告的一個工作表）各自一組測試前／後節點，存在 `assignments[testId]`。沒手動指定時由 `suggestAssignment` 建議：測試前＝最一開始的測試前節點；測試後＝時間軸全部分項做完後的第一個節點，這個測項有問題紀錄（`issues[].subitemId` 屬於這個測項）時，改用最早發生問題的分項之後的第一個節點。舊資料存在報告大項（group id）底下的設定，`migrate` 會複製給大項裡的每個測項。
 - `groups` 只用來讓時間軸依軸向交錯排列（`regroupByAxis`），畫面上不再顯示「報告大項」。
 - 舊資料一律經過 `AR.model.migrate()`（開啟、匯入、合併、產生報告前），可重複呼叫。

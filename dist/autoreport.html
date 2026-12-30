@@ -644,7 +644,8 @@ AR.save = (() => {
  *   subNotes: { [subitemId]: { func, note } },             // 報告 5.1 的功能檢查與備註
  *   issues: [{ id, no, subitemId, part, title, desc, severity, status, defectNo, checkItem,
  *              rootCause, suggestion, solution, verifyResult, foundNodeId, refs:[{photoId, regionId}] }],
- *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelId, caption, include }],  // accelId＝accels[].id
+ *   responses: [{ id, blobId, w, h, name, source, testId, subitemId, accelIds:[accels[].id], caption, include }],
+ *            // 放報告哪裡見 responsePlace：有分項且只勾控制加速規（或沒勾）→ 6.1 Input Waveforms；有分項且勾了量測加速規 → 7.2 G-sensor measurement results
  *   checkItems: '每行一項，## 開頭為分組',                    // 報告 8.1 檢查清單（全案共用）
  *   config: { table, torque },                              // 報告 4.1、4.2（從 Excel 貼上的表格文字）
  * }
@@ -812,6 +813,10 @@ AR.model = (() => {
         const rg = (p.regions || []).find((x) => x.id === r.accelId);
         r.accelId = rg ? rg.accelId : '';
       }
+      // 一張響應圖可以有好幾顆加速規（同一張圖畫了好幾條線）：accelId → accelIds
+      if (!Array.isArray(r.accelIds)) r.accelIds = r.accelId ? [r.accelId] : [];
+      delete r.accelId;
+      r.accelIds = r.accelIds.filter((id, k, all) => p.accels.some((a) => a.id === id) && all.indexOf(id) === k);
     }
     p.subNotes = p.subNotes || {};
     p.alignRefs = p.alignRefs || {};
@@ -876,6 +881,40 @@ AR.model = (() => {
   const accelPhotos = (p, accelId, testId = '') => p.photos.filter((ph) => ph.itemId === 'accel' && ph.accelId === accelId && (ph.testId || '') === (testId || ''));
   /** 報告某個測項要用的加速規照片：這個測項另外拍了就用它的，沒拍用共用的 */
   const accelPhotosFor = (p, accelId, testId) => { const own = accelPhotos(p, accelId, testId); return own.length ? own : accelPhotos(p, accelId, ''); };
+  /* ---------- 響應圖 ---------- */
+  /** 響應圖勾了哪些加速規（舊資料只有 accelId 也能用） */
+  const responseAccels = (r) => (Array.isArray(r.accelIds) ? r.accelIds : r.accelId ? [r.accelId] : []);
+  /** 響應圖放報告哪裡：
+   *  input  ＝ 6.1 Input Waveforms（有分項，只勾控制加速規或沒勾）
+   *  gsensor＝ 7.2 G-sensor measurement results 該分項的小節（有分項，勾了量測加速規）
+   *  other  ＝ 7.2 最後的 Other responses（有測項、沒分項）
+   *  none   ＝ 未指定測項，不放進報告 */
+  const responsePlace = (p, r) => {
+    if (!r.testId) return 'none';
+    const measure = responseAccels(r).filter((id) => { const a = (p.accels || []).find((x) => x.id === id); return a && !a.control; });
+    if (!r.subitemId) return 'other';
+    return measure.length ? 'gsensor' : 'input';
+  };
+  /** 依檔名猜：測項（shock／vib 字樣）、分項（FR、RL、TB、Top、Bottom…）、加速規（檔名有 control＝控制加速規，否則＝全部量測加速規） */
+  function guessResponse(p, fileName) {
+    const nm = String(fileName || '').toLowerCase().replace(/\.[a-z0-9]+$/, '');
+    const tok = nm.split(/[^a-z0-9]+/).filter(Boolean);
+    const has = (...w) => w.some((x) => tok.includes(x));
+    const isShock = /shock|衝擊|half/.test(nm), isVib = /vib|震動|振動|sweep|random|psd|sine/.test(nm) && !isShock;
+    const t = p.tests.find((x) => (isShock && x.kind === 'shock') || (isVib && x.kind === 'vib'));
+    const out = { testId: t ? t.id : '', subitemId: '', accelIds: [] };
+    if (t) {
+      let dir = '';
+      if (t.kind === 'vib') dir = has('fr', 'rf', 'front', 'rear', 'x') ? 'X' : has('lr', 'rl', 'left', 'right', 'y') ? 'Y' : has('tb', 'bt', 'top', 'bottom', 'z') ? 'Z' : '';
+      else dir = has('top') ? '+Z' : has('bottom', 'bot') ? '-Z' : has('front') ? '+X' : has('rear', 'back') ? '-X' : has('right') ? '+Y' : has('left') ? '-Y' : '';
+      const s = dir && t.subitems.find((x) => x.dir === dir);
+      if (s) out.subitemId = s.id;
+    }
+    const ctrl = /control|ctrl/.test(nm);
+    out.accelIds = (p.accels || []).filter((a) => !!a.control === ctrl).map((a) => a.id);
+    return out;
+  }
+
   /** 照片的中文說明（照片檢視、對正畫面的標題） */
   const photoLabel = (p, ph) => {
     if (ph.itemId === 'setup') return `架設照｜${subLabel(p, ph.subitemId)}`;
@@ -1073,7 +1112,7 @@ AR.model = (() => {
     photosOf, primaryPhoto, setupPhotos, regionRect, regionRefRect, isOverridden, alignRef, alignmentOf, alignedRect, forgetAlignment,
     suggestAssignment, assignment, assignmentWarnings,
     issuesOf, verdictWarning, verdictEn, testStatus, testProgress, renumberIssues, issueTag, parseTable, parseCheckItems,
-    history, merge, newAccel, accelList, accelPhotos, accelPhotosFor, photoLabel,
+    history, merge, newAccel, accelList, accelPhotos, accelPhotosFor, photoLabel, responseAccels, responsePlace, guessResponse,
   };
 })();
 
@@ -2423,7 +2462,7 @@ AR.report = (() => {
     };
     for (const s of subs) {
       const sps = M.setupPhotos(p, s.id).map((ph) => () => photoPic(ctx, ph, null, MAX_SIDE.wide));
-      const waves = p.responses.filter((x) => x.include !== false && x.testId === t.id && x.subitemId === s.id && !x.accelId).map((x) => () => responsePic(ctx, x));
+      const waves = p.responses.filter((x) => x.include !== false && x.testId === t.id && x.subitemId === s.id && M.responsePlace(p, x) === 'input').map((x) => () => responsePic(ctx, x));
       await setupRow(s.setup || s.en, sps, waves);
     }
     gap();
@@ -2433,11 +2472,12 @@ AR.report = (() => {
 
     /* 7. Accelerometer Setup and Responses */
     heading('7. Accelerometer Setup and Responses');
-    subhead('7.1 Accelerometer Setup & Responses');
-    put(ws, r, 2, 'Face/Axial', HEAD); put(ws, r, 3, 'Accelerometer Setup', HEAD, r, 8); put(ws, r, 9, 'Response', HEAD, r, LAST); r++;
+    subhead('7.1 Accelerometer Setup');
+    put(ws, r, 2, 'Location', HEAD); put(ws, r, 3, 'Accelerometer Setup', HEAD, r, 8); put(ws, r, 9, 'Close-up', HEAD, r, LAST); r++;
     // 每顆加速規一列（控制加速規排最後）：
     //   ③ 有框指定給它 → 測試前母圖用紅色橢圓標出位置，箭頭指向特寫（有加速規照就用照片，沒有就從母圖裁切）
-    //   加速規照：這個測項另外拍的優先，沒拍用全部測項共用的；第一張當特寫，其餘往下排
+    //   加速規照：這個測項另外拍的優先，沒拍用全部測項共用的；第一張當特寫，其餘放右欄
+    //   響應圖不放這裡：一張圖常有好幾顆加速規，放 7.2 依面／軸分節
     const accels = M.accelList(p);
     const accelNode = a.before || (M.sortedNodes(p)[0] || {}).id;
     for (const acc of accels) {
@@ -2457,17 +2497,43 @@ AR.report = (() => {
         ctx.cache.set(key, out);
         return out;
       });
-      shots.filter((x) => x !== close).forEach((x) => left.push(() => photoPic(ctx, x, null, MAX_SIDE.wide)));
-      const resp = p.responses.filter((x) => x.include !== false && x.accelId === acc.id && (!x.testId || x.testId === t.id)).map((x) => () => responsePic(ctx, x));
-      await setupRow(acc.note ? `${acc.name}\n(${acc.note})` : acc.name, left, resp);
+      const rest = shots.filter((x) => x !== close).map((x) => () => photoPic(ctx, x, null, MAX_SIDE.wide));
+      if (!left.length && rest.length) left.push(rest.shift());
+      await setupRow(acc.note ? `${acc.name}\n(${acc.note})` : acc.name, left, rest);
     }
-    const others = p.responses.filter((x) => x.include !== false && x.testId === t.id && !x.subitemId && !x.accelId);
-    for (let k = 0; k < others.length; k += 2) {
-      const pair = others.slice(k, k + 2).map((x) => () => responsePic(ctx, x));
-      await setupRow('Response', pair.slice(0, 1), pair.slice(1));
+    if (!accels.length) await setupRow('', [], []);
+    gap();
+
+    // 7.2 G-sensor measurement results：每個面／軸一小節（照時間軸順序），放勾了量測加速規的響應圖，圖下寫包含哪幾顆
+    subhead('7.2 G-sensor measurement results');
+    const accName = (id) => ((p.accels || []).find((x) => x.id === id) || {}).name;
+    const bigChart = async (x) => {
+      const pic = await responsePic(ctx, x);
+      if (!pic) return;
+      const sz = fit(pic.w, pic.h, contentW - 8, 520);
+      place(ws, cols, pic, xB + (contentW - sz.w) / 2, r, 4, sz);
+      ws.getRow(r).height = pxToPt(sz.h + 8); r++;
+      const names = M.responseAccels(x).map(accName).filter(Boolean);
+      const cap = [names.length ? `Accelerometers: ${names.join(', ')}` : '', x.caption || ''].filter(Boolean).join('  |  ');
+      if (cap) { put(ws, r, 2, cap, { font: F(10, { color: { argb: 'FF333333' } }), align: { horizontal: 'center', vertical: 'top', wrapText: true } }, r, LAST); ws.getRow(r).height = textHeight(cap, 110); r++; }
+    };
+    const noChart = () => { put(ws, r, 2, '(No response chart assigned.)', { font: F(11, { italic: true, color: { argb: GRAY } }) }, r, LAST); r++; };
+    let k72 = 0;
+    for (const s of subs) {
+      gap();
+      subhead(`7.2.${++k72} ${s.setup || s.short} ${t.kind === 'vib' ? 'vibration' : 'shock'}`);
+      const list = p.responses.filter((x) => x.include !== false && x.testId === t.id && x.subitemId === s.id && M.responsePlace(p, x) === 'gsensor');
+      if (!list.length) noChart();
+      for (const x of list) await bigChart(x);
     }
-    if (!accels.length && !others.length) await setupRow('', [], []);
+    const others = p.responses.filter((x) => x.include !== false && x.testId === t.id && M.responsePlace(p, x) === 'other');
+    if (others.length) {
+      gap();
+      subhead(`7.2.${++k72} Other responses`);
+      for (const x of others) await bigChart(x);
+    }
     gap(2);
+
 
     /* 8. Testing Detail Results, Issues and Defects Record */
     heading('8. Testing Detail Results, Issues and Defects Record');
@@ -3000,7 +3066,7 @@ AR.demo = (() => {
   async function addResponse(p, blob, name, extra) {
     const blobId = await AR.store.putBlob(blob);
     const { w, h } = await AR.img.sizeOfBlob(blob);
-    p.responses.push({ id: AR.uid('rs_'), blobId, w, h, name, source: 'DEMO_response.docx', testId: '', subitemId: '', accelId: '', caption: '', include: true, ...extra });
+    p.responses.push({ id: AR.uid('rs_'), blobId, w, h, name, source: 'DEMO_response.docx', testId: '', subitemId: '', accelIds: [], caption: '', include: true, ...extra });
   }
 
   async function create(onProgress = () => {}) {
@@ -3072,13 +3138,15 @@ AR.demo = (() => {
     for (const s of M.allSubitems(p)) p.verdicts[s.id] = 'pass';
     p.verdicts[sub(sq, '-X')] = 'defect';
 
-    // 響應圖：每個分項一張輸入波形（6.1），加速規一張響應（7.1）
+    // 響應圖：每個分項一張控制加速規的輸入波形（6.1）＋一張量測加速規的響應（兩顆畫在同一張，7.2）
     onProgress('產生示範響應圖');
     let seed = 1;
     for (const t of [rv, sq, sn]) {
-      for (const s of t.subitems) await addResponse(p, await drawResponse(`${t.name} ${s.short}`, t.kind, seed++), `image${seed}.png`, { testId: t.id, subitemId: s.id });
+      for (const s of t.subitems) {
+        await addResponse(p, await drawResponse(`${t.name} ${s.short} input`, t.kind, seed++), `image${seed}.png`, { testId: t.id, subitemId: s.id, accelIds: [aCtl.id] });
+        await addResponse(p, await drawResponse(`${t.name} ${s.short} ACC-1 / ACC-2`, t.kind, seed + 50), `acc${seed}.png`, { testId: t.id, subitemId: s.id, accelIds: [aFan.id, aFront.id] });
+      }
     }
-    await addResponse(p, await drawResponse('ACC-1 response', 'shock', 99), 'acc1.png', { testId: sq.id, accelId: aFan.id });
     p.config.torque = 'MB, HDD BP | 6\nTop cover | 6\nScrew of HSK | 9.2';
     await AR.store.putProject(p);
     return p;
@@ -3290,7 +3358,7 @@ AR.views.setup = async (p) => {
         const first = M.sortedNodes(p)[0];
         p.photos.forEach((x) => { if (x.itemId === 'accel' && x.accelId === a.id) { x.itemId = 'unsorted'; x.nodeId = first.id; delete x.accelId; delete x.testId; } });
         p.regions.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
-        p.responses.forEach((x) => { if (x.accelId === a.id) x.accelId = ''; });
+        p.responses.forEach((x) => { x.accelIds = M.responseAccels(x).filter((id) => id !== a.id); delete x.accelId; });
         p.accels = p.accels.filter((x) => x !== a); rerender();
       } }, '刪除'));
   };
@@ -4252,7 +4320,8 @@ AR.views.issues = async (p) => {
 AR.views.responses = async (p) => {
   const rerender = () => { AR.save(); AR.render(); };
   const testOpts = [{ value: '', label: '（未指定測項）' }, ...p.tests.map((t) => ({ value: t.id, label: t.name }))];
-  const accelOpts = [{ value: '', label: '（不是加速規響應）' }, ...AR.model.accelList(p).map((a) => ({ value: a.id, label: `加速規：${a.name}` }))];
+  const M = AR.model;
+  const accels = M.accelList(p);
 
   const importDocx = async () => {
     const files = await AR.pickFiles({ accept: '.docx', multiple: true });
@@ -4263,13 +4332,13 @@ AR.views.responses = async (p) => {
       for (const f of files) {
         const { images, skipped: sk } = await AR.docx.extractImages(f);
         skipped.push(...sk);
-        // 依檔名猜測測項（例如檔名含「Shock」「Vib」）
-        const guess = p.tests.find((t) => (t.kind === 'shock' && /shock|衝擊/i.test(f.name)) || (t.kind === 'vib' && /vib|震動|振動/i.test(f.name)));
+        // 依檔名預選測項、分項、加速規（例如 RL_sine_sweep_control.docx → 震動 Y 軸、控制加速規），選錯可以改
+        const g = M.guessResponse(p, f.name);
         for (const im of images) {
           const blobId = await AR.store.putBlob(im.blob);
           let w = 0, hh = 0;
           try { ({ w, h: hh } = await AR.img.sizeOfBlob(im.blob)); } catch (e) { /* skip */ }
-          p.responses.push({ id: AR.uid('rs_'), blobId, w, h: hh, name: im.name, source: f.name, testId: guess ? guess.id : '', subitemId: '', accelId: '', caption: '', include: true });
+          p.responses.push({ id: AR.uid('rs_'), blobId, w, h: hh, name: im.name, source: f.name, testId: g.testId, subitemId: g.subitemId, accelIds: [...g.accelIds], caption: '', include: true });
           n++;
         }
       }
@@ -4280,22 +4349,40 @@ AR.views.responses = async (p) => {
 
   const cards = await Promise.all(p.responses.map(async (r) => {
     const t = p.tests.find((x) => x.id === r.testId);
-    const subOpts = [{ value: '', label: '（整個測項）' }, ...(t ? AR.model.orderedSubitems(p, t).map((s) => ({ value: s.id, label: `${s.name}｜${s.en}` })) : [])];
+    const subOpts = [{ value: '', label: '（整個測項）' }, ...(t ? M.orderedSubitems(p, t).map((s) => ({ value: s.id, label: `${s.name}｜${s.en}` })) : [])];
+    const ids = M.responseAccels(r);
+    const sub = t && t.subitems.find((x) => x.id === r.subitemId);
+    const where = {
+      input: `→ 報告 6.1 Input Waveforms（${sub ? sub.en : ''}）`,
+      gsensor: `→ 報告 7.2 G-sensor measurement results（${sub ? sub.en : ''}）`,
+      other: '→ 報告 7.2 Other responses（沒指定分項）',
+      none: '未指定測項，不會放進報告',
+    }[M.responsePlace(p, r)];
+    const toggle = (id, on) => {
+      const set = new Set(M.responseAccels(r));
+      if (on) set.add(id); else set.delete(id);
+      r.accelIds = accels.map((a) => a.id).filter((x) => set.has(x));
+      delete r.accelId;
+      rerender();
+    };
     return h('div', { class: 'card resp' + (r.include === false ? ' off' : '') },
       h('img', { src: await AR.blobUrl(r.blobId), class: 'click', onclick: async () => AR.modal(r.name, h('img', { class: 'big', src: await AR.blobUrl(r.blobId) }), { wide: true }) }),
       h('div', { class: 'muted small' }, `${r.source}｜${r.name}`),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.include !== false, onchange: (e) => { r.include = e.target.checked; rerender(); } }), '放進報告'),
       AR.select(testOpts, r.testId, (v) => { r.testId = v; r.subitemId = ''; rerender(); }),
-      AR.select(subOpts, r.subitemId, (v) => { r.subitemId = v; if (v) r.accelId = ''; rerender(); }),
-      accelOpts.length > 1 ? AR.select(accelOpts, r.accelId || '', (v) => { r.accelId = v; if (v) r.subitemId = ''; rerender(); }) : null,
-      h('div', { class: 'muted small' }, r.accelId ? '→ 報告 7.1 Response' : r.subitemId ? '→ 報告 6.1 Input Waveforms' : r.testId ? '→ 報告 7.1（其他響應圖）' : '未指定，不會放進報告'),
+      AR.select(subOpts, r.subitemId, (v) => { r.subitemId = v; rerender(); }),
+      accels.length ? h('div', null, h('div', { class: 'muted small' }, '這張圖有哪些加速規（可複選）'),
+        accels.map((a) => h('label', { class: 'check' },
+          h('input', { type: 'checkbox', checked: ids.includes(a.id), onchange: (e) => toggle(a.id, e.target.checked) }),
+          a.name, a.control ? h('span', { class: 'tag' }, '控制') : null))) : null,
+      h('div', { class: 'muted small' }, where),
       h('button', { class: 'btn ghost small danger', onclick: async () => { p.responses = p.responses.filter((x) => x !== r); await AR.store.deleteBlob(r.blobId); rerender(); } }, '刪除'));
   }));
 
   return h('div', { class: 'page' },
     h('section', { class: 'panel' },
       h('h2', null, '響應圖'),
-      h('p', { class: 'muted' }, '上傳第三方實驗室的響應 Word 檔，系統會依文件順序抽出所有圖片，再指定每張圖屬於哪個測項：指定到「分項」的放進報告 6.1 Input Waveforms（同一分項可放多張，例如曲線圖加數據表）；指定到「加速規」的放進 7.1 Response。檔案只在這台裝置處理。'),
+      h('p', { class: 'muted' }, '上傳第三方實驗室的響應 Word 檔，系統會依文件順序抽出所有圖片，並依檔名預選測項、面／軸與加速規（例如 RL_sine_sweep_control.docx → Y 軸、控制加速規），選錯可以改。只勾控制加速規（震動台／治具的 input）或沒勾加速規的圖，放進該面／軸的 6.1 Input Waveforms；勾了其他加速規的圖（一張圖可以有好幾顆），放進 7.2 G-sensor measurement results 該面／軸的小節。控制加速規要在 ① 加速規清單勾「控制」。檔案只在這台裝置處理。'),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn primary', onclick: importDocx }, '上傳響應 Word 檔（.docx）'),
         h('button', { class: 'btn', onclick: async () => {
@@ -4304,7 +4391,8 @@ AR.views.responses = async (p) => {
             const blobId = await AR.store.putBlob(f);
             let w = 0, hh = 0;
             try { ({ w, h: hh } = await AR.img.sizeOfBlob(f)); } catch (e) { /* skip */ }
-            p.responses.push({ id: AR.uid('rs_'), blobId, w, h: hh, name: f.name, source: '直接上傳', testId: '', subitemId: '', accelId: '', caption: '', include: true });
+            const g = M.guessResponse(p, f.name);
+            p.responses.push({ id: AR.uid('rs_'), blobId, w, h: hh, name: f.name, source: '直接上傳', testId: g.testId, subitemId: g.subitemId, accelIds: [...g.accelIds], caption: '', include: true });
           }
           if (fs.length) rerender();
         } }, '直接上傳圖片'))),
